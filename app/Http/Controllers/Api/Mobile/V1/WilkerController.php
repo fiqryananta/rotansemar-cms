@@ -20,11 +20,31 @@ class WilkerController extends Controller
             return response()->json(ApiResponse::error('Anda tidak memiliki akses domain WILKER.', [], 403), 403);
         }
 
+        $request->validate([
+            'without_visit_type' => 'nullable|in:investigasi_kasus,kunjungan_rumah,kunjungan_mangkir',
+            'mangkir_patients' => 'nullable|boolean',
+        ]);
+
         $perPage = in_array((int) $request->input('per_page', 10), [10, 25, 50], true)
             ? (int) $request->input('per_page', 10)
             : 10;
 
         $query = MobileAccessScope::scopeWilkerPatients(MobileAccessScope::pasienBaseQuery(), $request->user())
+            ->when($request->filled('without_visit_type'), function ($q) use ($request) {
+                $visitType = (string) $request->input('without_visit_type');
+                $q->whereDoesntHave('visitResults', fn ($visit) => $visit->where('visit_type', $visitType));
+            })
+            ->when($request->boolean('mangkir_patients'), function ($q) {
+                // Pasien mangkir: memiliki jadwal pengambilan obat yang sudah lewat
+                // namun belum direalisasikan (menunggu / putus obat).
+                $q->whereHas('medicationPickups', function ($pickup) {
+                    $pickup->whereDate('scheduled_date', '<', now()->toDateString())
+                        ->where(function ($inner) {
+                            $inner->whereNull('status')
+                                ->orWhereIn('status', ['menunggu', 'putus_obat']);
+                        });
+                });
+            })
             ->when($request->filled('search'), function ($q) use ($request) {
                 $search = (string) $request->input('search');
                 $q->where(function ($inner) use ($search) {

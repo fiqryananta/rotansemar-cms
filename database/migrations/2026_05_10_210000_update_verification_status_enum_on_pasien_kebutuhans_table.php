@@ -11,7 +11,9 @@ return new class extends Migration
             ->where('verification_status', 'tidak-layak')
             ->update(['verification_status' => 'pending']);
 
-        DB::statement("ALTER TABLE pasien_kebutuhans MODIFY verification_status ENUM('pending', 'proses', 'pending_bantuan', 'tidak_layak', 'selesai') NOT NULL DEFAULT 'pending'");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE pasien_kebutuhans MODIFY verification_status ENUM('pending', 'proses', 'pending_bantuan', 'tidak_layak', 'selesai') NOT NULL DEFAULT 'pending'");
+        }
     }
 
     public function down(): void
@@ -24,6 +26,8 @@ return new class extends Migration
             ->where('verification_status', 'tidak_layak')
             ->update(['verification_status' => 'pending']);
 
-        DB::statement("ALTER TABLE pasien_kebutuhans MODIFY verification_status ENUM('proses', 'pending', 'tidak-layak') NOT NULL DEFAULT 'pending'");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE pasien_kebutuhans MODIFY verification_status ENUM('proses', 'pending', 'tidak-layak') NOT NULL DEFAULT 'pending'");
+        }
     }
 };

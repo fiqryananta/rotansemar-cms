@@ -155,6 +155,132 @@ class KebutuhanApiTest extends TestCase
             ->assertJsonPath('success', false);
     }
 
+    public function test_index_returns_kebutuhan_scoped_to_user_opd(): void
+    {
+        $this->seed([\Database\Seeders\PermissionSeeder::class, \Database\Seeders\RoleSeeder::class]);
+
+        [$user, $kebutuhan] = $this->makeUserAndKebutuhan();
+
+        $otherOpd = Opd::query()->create(['name' => 'OPD Lain']);
+        $otherJenisKebutuhan = JenisKebutuhan::query()->create(['name' => 'Kebutuhan Lain']);
+        $otherJenisPenanganan = JenisPenanganan::query()->create(['name' => 'Penanganan Lain']);
+        $otherKebutuhan = PasienKebutuhan::query()->create([
+            'pasien_id' => $kebutuhan->pasien_id,
+            'jenis_kebutuhan_id' => $otherJenisKebutuhan->id,
+            'jenis_penanganan_id' => $otherJenisPenanganan->id,
+            'opd_id' => $otherOpd->id,
+            'need_detail' => 'Kebutuhan OPD lain',
+            'verification_status' => 'pending',
+        ]);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/mobile/v1/kebutuhans?per_page=10');
+
+        $response
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $kebutuhan->id)
+            ->assertJsonPath('data.0.verification_status_label', 'Menunggu Verifikasi')
+            ->assertJsonPath('data.0.pasien.name', $kebutuhan->pasien->name)
+            ->assertJsonPath('data.0.tindak_lanjut_count', 0);
+
+        $this->assertNotSame($kebutuhan->id, $otherKebutuhan->id);
+    }
+
+    public function test_index_filters_by_status(): void
+    {
+        $this->seed([\Database\Seeders\PermissionSeeder::class, \Database\Seeders\RoleSeeder::class]);
+
+        [$user] = $this->makeUserAndKebutuhan('selesai');
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/mobile/v1/kebutuhans?status=pending')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/mobile/v1/kebutuhans?status=selesai')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.verification_status', 'selesai')
+            ->assertJsonPath('data.0.is_terminal', true);
+    }
+
+    public function test_add_follow_up_updates_verification_status_when_status_sent(): void
+    {
+        Storage::fake('public');
+        $this->seed([\Database\Seeders\PermissionSeeder::class, \Database\Seeders\RoleSeeder::class]);
+
+        [$user, $kebutuhan] = $this->makeUserAndKebutuhan('pending');
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/mobile/v1/kebutuhans/' . $kebutuhan->id . '/follow-ups', [
+                'keterangan' => 'Sudah dihubungi OPD.',
+                'status' => 'pending_bantuan',
+                'fotos' => [UploadedFile::fake()->image('bukti.jpg')],
+            ]);
+
+        $response
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.status', 'pending_bantuan')
+            ->assertJsonPath('data.verification_status', 'pending_bantuan');
+
+        $this->assertDatabaseHas('pasien_kebutuhans', [
+            'id' => $kebutuhan->id,
+            'verification_status' => 'pending_bantuan',
+        ]);
+
+        $this->assertDatabaseHas('pasien_kebutuhan_tindak_lanjuts', [
+            'pasien_kebutuhan_id' => $kebutuhan->id,
+            'status' => 'pending_bantuan',
+        ]);
+    }
+
+    public function test_detail_marks_terminal_kebutuhan_as_not_creatable(): void
+    {
+        $this->seed([\Database\Seeders\PermissionSeeder::class, \Database\Seeders\RoleSeeder::class]);
+
+        [$user, $kebutuhan] = $this->makeUserAndKebutuhan('selesai');
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/mobile/v1/kebutuhans/' . $kebutuhan->id)
+            ->assertOk()
+            ->assertJsonPath('data.is_terminal', true)
+            ->assertJsonPath('data.can_create_follow_up', false)
+            ->assertJsonPath('data.can_mark_done', false);
+    }
+
+    public function test_puskesmas_role_can_view_but_cannot_add_follow_up(): void
+    {
+        Storage::fake('public');
+        $this->seed([\Database\Seeders\PermissionSeeder::class, \Database\Seeders\RoleSeeder::class]);
+
+        [$ownerUser, $kebutuhan] = $this->makeUserAndKebutuhan('proses');
+
+        $puskesmasUser = User::query()->find($ownerUser->id);
+        $puskesmasUser->puskesmas_id = $kebutuhan->pasien->puskesmas_id;
+        $puskesmasUser->save();
+        $puskesmasUser->syncRoles(['Puskesmas']);
+
+        $this->actingAs($puskesmasUser, 'sanctum')
+            ->getJson('/api/mobile/v1/kebutuhans/' . $kebutuhan->id)
+            ->assertOk()
+            ->assertJsonPath('data.can_create_follow_up', false)
+            ->assertJsonPath('data.can_mark_done', false);
+
+        $this->actingAs($puskesmasUser, 'sanctum')
+            ->postJson('/api/mobile/v1/kebutuhans/' . $kebutuhan->id . '/follow-ups', [
+                'keterangan' => 'Tidak boleh tersimpan.',
+                'fotos' => [UploadedFile::fake()->image('bukti.jpg')],
+            ])
+            ->assertStatus(403)
+            ->assertJsonPath('success', false);
+
+        $this->assertDatabaseCount('pasien_kebutuhan_tindak_lanjuts', 0);
+    }
+
     private function makeUserAndKebutuhan(string $status = 'pending'): array
     {
         $opd = Opd::query()->create(['name' => 'OPD Tes']);

@@ -36,6 +36,11 @@
                                     <option value="{{ $key }}" @selected(($filters['status'] ?? '') === $key)>{{ $label }}</option>
                                 @endforeach
                             </select>
+                            <div class="flex items-center gap-2">
+                                <input id="start_date" name="start_date" type="date" value="{{ $filters['start_date'] ?? '' }}" title="Jadwal dari" class="h-10 rounded-md border border-gray-300 px-3 text-sm text-gray-700 focus:border-blue-500 focus:outline-none" />
+                                <span class="text-sm text-gray-500">s/d</span>
+                                <input id="end_date" name="end_date" type="date" value="{{ $filters['end_date'] ?? '' }}" title="Jadwal sampai" class="h-10 rounded-md border border-gray-300 px-3 text-sm text-gray-700 focus:border-blue-500 focus:outline-none" />
+                            </div>
                         </div>
 
                         <div class="flex items-center gap-2">
@@ -61,6 +66,7 @@
                             <thead class="bg-gray-50">
                                 <tr>
                                     <th class="px-4 py-3 text-left font-semibold text-gray-700">Pasien</th>
+                                    <th class="px-4 py-3 text-left font-semibold text-gray-700">Ke-</th>
                                     <th class="px-4 py-3 text-left font-semibold text-gray-700">Faskes / Puskesmas</th>
                                     <th class="px-4 py-3 text-left font-semibold text-gray-700">Jadwal</th>
                                     <th class="px-4 py-3 text-left font-semibold text-gray-700">Status</th>
@@ -76,6 +82,7 @@
                                                 <p class="text-sm text-gray-500">{{ $item->pasien?->nik }}</p>
                                             </div>
                                         </td>
+                                        <td class="px-4 py-3 text-sm text-gray-700">{{ $item->pickup_number ?? '-' }}</td>
                                         <td class="px-4 py-3 text-sm text-gray-700">
                                             @if ($item->faskes)
                                                 <p class="font-medium">{{ $item->faskes->name }}</p>
@@ -104,7 +111,7 @@
                                     </tr>
                                 @empty
                                     <tr>
-                                        <td colspan="5" class="px-4 py-8 text-center text-gray-500">Tidak ada data pengambilan obat</td>
+                                        <td colspan="6" class="px-4 py-8 text-center text-gray-500">Tidak ada data pengambilan obat</td>
                                     </tr>
                                 @endforelse
                             </tbody>
@@ -140,6 +147,8 @@
 (function () {
     const searchInput = document.getElementById('search');
     const statusInput = document.getElementById('status');
+    const startDateInput = document.getElementById('start_date');
+    const endDateInput = document.getElementById('end_date');
     const perPageInput = document.getElementById('per_page');
     const form = document.getElementById('filter-form');
     if (!searchInput || !statusInput || !perPageInput || !form) return;
@@ -149,6 +158,8 @@
         timeoutId = window.setTimeout(function () { form.submit(); }, 350);
     });
     statusInput.addEventListener('change', function () { form.submit(); });
+    if (startDateInput) startDateInput.addEventListener('change', function () { form.submit(); });
+    if (endDateInput) endDateInput.addEventListener('change', function () { form.submit(); });
     perPageInput.addEventListener('change', function () { form.submit(); });
 })();
 </script>

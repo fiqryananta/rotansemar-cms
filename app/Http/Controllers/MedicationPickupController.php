@@ -25,6 +25,8 @@ class MedicationPickupController extends Controller
                 'targetFaskes:id,name',
             ])
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
+            ->when($request->filled('start_date'), fn ($q) => $q->whereDate('scheduled_date', '>=', $request->start_date))
+            ->when($request->filled('end_date'), fn ($q) => $q->whereDate('scheduled_date', '<=', $request->end_date))
             ->when($request->filled('search'), function ($q) use ($request) {
                 $search = $request->search;
                 $q->whereHas('pasien', fn ($pq) => $pq->where('name', 'like', "%{$search}%")
@@ -41,14 +43,17 @@ class MedicationPickupController extends Controller
             'statuses' => [
                 'menunggu' => 'Menunggu',
                 'terrealisasi' => 'Terealisasi',
-                'pindah' => 'Pindah',
+                'pindah' => 'Pindah Obat',
                 'putus_obat' => 'Putus Obat',
                 'meninggal' => 'Meninggal',
                 'obat_terakhir' => 'Obat Terakhir',
+                'gagal' => 'Gagal',
             ],
             'filters' => [
                 'search' => $request->search ?? '',
                 'status' => $request->status ?? '',
+                'start_date' => $request->start_date ?? '',
+                'end_date' => $request->end_date ?? '',
                 'per_page' => $perPage,
             ],
         ];
@@ -66,10 +71,11 @@ class MedicationPickupController extends Controller
             'statuses' => [
                 'menunggu' => 'Menunggu',
                 'terrealisasi' => 'Terealisasi',
-                'pindah' => 'Pindah',
+                'pindah' => 'Pindah Obat',
                 'putus_obat' => 'Putus Obat',
                 'meninggal' => 'Meninggal',
                 'obat_terakhir' => 'Obat Terakhir',
+                'gagal' => 'Gagal',
             ],
         ];
 
@@ -83,7 +89,7 @@ class MedicationPickupController extends Controller
             'faskes_id' => ['nullable', 'exists:faskes,id'],
             'puskesmas_id' => ['nullable', 'exists:puskesmas,id'],
             'scheduled_date' => ['required', 'date'],
-            'status' => ['required', Rule::in(['menunggu', 'terrealisasi', 'pindah', 'putus_obat', 'meninggal', 'obat_terakhir'])],
+            'status' => ['required', Rule::in(['menunggu', 'terrealisasi', 'pindah', 'putus_obat', 'meninggal', 'obat_terakhir', 'gagal'])],
             'actual_date' => ['nullable', 'date'],
             'transfer_date' => ['nullable', 'date'],
             'next_pickup_date' => ['nullable', 'date'],
@@ -92,7 +98,13 @@ class MedicationPickupController extends Controller
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        MedicationPickup::create($validated);
+        $validated['pickup_number'] = MedicationPickup::nextPickupNumberFor((int) $validated['pasien_id']);
+
+        $pickup = MedicationPickup::create($validated);
+
+        if ($pickup->status === 'terrealisasi') {
+            $pickup->scheduleNextPickup();
+        }
 
         return redirect()->route('medication-pickups.index')
             ->with('success', 'Pengambilan obat berhasil ditambahkan.');
@@ -108,10 +120,11 @@ class MedicationPickupController extends Controller
             'statuses' => [
                 'menunggu' => 'Menunggu',
                 'terrealisasi' => 'Terealisasi',
-                'pindah' => 'Pindah',
+                'pindah' => 'Pindah Obat',
                 'putus_obat' => 'Putus Obat',
                 'meninggal' => 'Meninggal',
                 'obat_terakhir' => 'Obat Terakhir',
+                'gagal' => 'Gagal',
             ],
         ];
 
@@ -125,7 +138,7 @@ class MedicationPickupController extends Controller
             'faskes_id' => ['nullable', 'exists:faskes,id'],
             'puskesmas_id' => ['nullable', 'exists:puskesmas,id'],
             'scheduled_date' => ['required', 'date'],
-            'status' => ['required', Rule::in(['menunggu', 'terrealisasi', 'pindah', 'putus_obat', 'meninggal', 'obat_terakhir'])],
+            'status' => ['required', Rule::in(['menunggu', 'terrealisasi', 'pindah', 'putus_obat', 'meninggal', 'obat_terakhir', 'gagal'])],
             'actual_date' => ['nullable', 'date'],
             'transfer_date' => ['nullable', 'date'],
             'next_pickup_date' => ['nullable', 'date'],
@@ -135,6 +148,10 @@ class MedicationPickupController extends Controller
         ]);
 
         $medicationPickup->update($validated);
+
+        if ($medicationPickup->status === 'terrealisasi') {
+            $medicationPickup->scheduleNextPickup();
+        }
 
         return redirect()->route('medication-pickups.index')
             ->with('success', 'Pengambilan obat berhasil diperbarui.');

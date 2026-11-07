@@ -21,6 +21,11 @@ class MobileAccessScope
         return [
             'can_access_faskes' => $roles->contains('admin') || $roles->contains('puskesmas') || $roles->contains('faskes') || $roles->contains('fasyankes'),
             'can_access_wilker' => $roles->contains('admin') || $roles->contains('puskesmas') || $roles->contains('kecamatan') || $roles->contains('kelurahan') || $roles->contains('epidemiolog'),
+            // Tindak lanjut mengikuti permission web, supaya menu mobile tidak
+            // tampil untuk role yang memang tidak punya akses (mis. Faskes).
+            'can_view_tindak_lanjut' => $user->can('tindak-lanjut.view'),
+            'can_create_tindak_lanjut' => $user->can('tindak-lanjut.riwayat.create'),
+            'can_finish_tindak_lanjut' => $user->can('tindak-lanjut.selesai'),
         ];
     }
 

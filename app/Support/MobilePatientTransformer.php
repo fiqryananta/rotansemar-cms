@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Pasien;
+use App\Models\PasienKebutuhan;
 
 class MobilePatientTransformer
 {
@@ -38,6 +39,10 @@ class MobilePatientTransformer
                         return [
                             'id' => $tindakLanjut->id,
                             'keterangan' => $tindakLanjut->keterangan,
+                            'status' => $tindakLanjut->status,
+                            'status_label' => $tindakLanjut->status
+                                ? (PasienKebutuhan::STATUS_LABELS[$tindakLanjut->status] ?? $tindakLanjut->status)
+                                : null,
                             'created_at' => optional($tindakLanjut->created_at)?->toISOString(),
                             'user' => [
                                 'id' => $tindakLanjut->user?->id,
