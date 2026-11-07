@@ -158,6 +158,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/{pasienKebutuhan}', [TindakLanjutController::class, 'show'])
             ->middleware('permission:tindak-lanjut.view')
             ->name('show');
+        // Detail pasien untuk user yang tidak punya izin pasiens.view (OPD).
+        Route::get('/{pasienKebutuhan}/pasien', [TindakLanjutController::class, 'pasien'])
+            ->middleware('permission:tindak-lanjut.view')
+            ->name('pasien');
         Route::patch('/{pasienKebutuhan}/verifikasi', [TindakLanjutController::class, 'verifikasi'])
             ->middleware('permission:tindak-lanjut.verifikasi')
             ->name('verifikasi');

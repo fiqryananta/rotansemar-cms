@@ -75,6 +75,23 @@ class TindakLanjutController extends Controller
         return view('tindak-lanjut.show', $payload);
     }
 
+    /**
+     * Detail pasien dari halaman Tindak Lanjut.
+     *
+     * User OPD tidak punya izin pasiens.view, jadi rute pasiens.show tertutup
+     * untuk mereka. Lewat rute ini cukup izin tindak-lanjut.view, dan aksesnya
+     * tetap dibatasi ke pasien yang punya baris kebutuhan untuk OPD tersebut.
+     */
+    public function pasien(Request $request, PasienKebutuhan $pasienKebutuhan, PasienController $pasienController)
+    {
+        abort_unless($this->canAccessTindakLanjut($request->user(), $pasienKebutuhan), 403);
+
+        return $pasienController->renderDetail(
+            $pasienKebutuhan->pasien,
+            route('tindak-lanjut.show', $pasienKebutuhan->id)
+        );
+    }
+
     public function verifikasi(Request $request, PasienKebutuhan $pasienKebutuhan)
     {
         abort_unless($this->canAccessTindakLanjut($request->user(), $pasienKebutuhan), 403);

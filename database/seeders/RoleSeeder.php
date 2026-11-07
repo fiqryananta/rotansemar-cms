@@ -46,6 +46,9 @@ class RoleSeeder extends Seeder
             'statistik.view',
             'pasiens.view',
             'pasiens.create',
+            // Hanya melihat tindak lanjut pasien di puskesmasnya sendiri;
+            // verifikasi dan penambahan riwayat tetap milik role OPD/Admin.
+            'tindak-lanjut.view',
         ]);
 
         $kecamatanRole->syncPermissions([

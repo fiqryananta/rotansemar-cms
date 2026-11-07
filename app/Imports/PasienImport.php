@@ -4,9 +4,12 @@ namespace App\Imports;
 
 use App\Models\Faskes;
 use App\Models\JenisKebutuhan;
+use App\Models\JenisPenanganan;
 use App\Models\Kecamatan;
 use App\Models\Kelurahan;
+use App\Models\Opd;
 use App\Models\Pasien;
+use App\Models\PasienKebutuhan;
 use App\Models\Pekerjaan;
 use App\Models\Puskesmas;
 use Carbon\Carbon;
@@ -19,6 +22,7 @@ use Maatwebsite\Excel\Concerns\ToCollection;
 use Maatwebsite\Excel\Concerns\WithBatchInserts;
 use Maatwebsite\Excel\Concerns\WithChunkReading;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
+use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 
 /**
@@ -35,12 +39,26 @@ use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
  *   itu yang dipakai.
  * - gender L/P -> laki-laki/perempuan.
  * - Ya/Tidak, Bersedia, Ada -> boolean.
- * - Nama faskes/puskesmas/kecamatan/kelurahan/pekerjaan/jenis kebutuhan dicari
- *   dulu di master data (tanpa membedakan huruf besar/kecil); kalau belum ada,
- *   dibuat baru dari nama di file.
+ * - Nama faskes/puskesmas/kecamatan/kelurahan/pekerjaan/jenis kebutuhan/
+ *   jenis penanganan/OPD dicocokkan ke master data tanpa membedakan huruf
+ *   besar/kecil. Nama yang tidak ada TIDAK dibuat otomatis: barisnya dilewati
+ *   dengan pesan, karena template unduhan sudah menyediakan dropdown dari
+ *   master data sehingga nama yang tidak dikenal hampir pasti salah ketik.
+ * - Kolom jenis + jenis_penanganan + opd membuat satu baris pasien_kebutuhans
+ *   yang dipakai Rekap Jenis Kebutuhan dan Tindak Lanjut.
  */
-class PasienImport implements ToCollection, WithHeadingRow, SkipsEmptyRows, WithChunkReading, WithBatchInserts
+class PasienImport implements ToCollection, WithHeadingRow, SkipsEmptyRows, WithChunkReading, WithBatchInserts, WithMultipleSheets
 {
+    /**
+     * Hanya lembar pertama yang dibaca. Template unduhan punya lembar bantu
+     * tersembunyi "_data" berisi daftar dropdown; tanpa pembatasan ini lembar
+     * tersebut ikut dibaca sebagai baris pasien oleh ChunkReader.
+     */
+    public function sheets(): array
+    {
+        return [0 => $this];
+    }
+
     /**
      * Header kolom template, urut sama persis dengan file contoh SemarBetul.
      * Dipakai juga oleh PasienImportTemplateExport supaya template unduhan tidak
@@ -106,7 +124,17 @@ class PasienImport implements ToCollection, WithHeadingRow, SkipsEmptyRows, With
         'kandang_hewan',
         'bantuan',
         'jenis',
+        'jenis_penanganan',
+        'opd',
+        'detail_kebutuhan',
     ];
+
+    /**
+     * Kolom tambahan (di luar 59 kolom SemarBetul) yang dipakai untuk membuat
+     * baris pasien_kebutuhans, sehingga pasien hasil import ikut muncul di Rekap
+     * Jenis Kebutuhan dan Tindak Lanjut. Ketiganya opsional.
+     */
+    public const KEBUTUHAN_COLUMNS = ['jenis_penanganan', 'opd', 'detail_kebutuhan'];
 
     /**
      * Kolom yang wajib ada di file. Dua kolom penentu tanggal lahir (age atau
@@ -209,7 +237,12 @@ class PasienImport implements ToCollection, WithHeadingRow, SkipsEmptyRows, With
 
     private bool $headingsChecked = false;
 
-    /** @var array<string, int> Cache id master data per nama, supaya tidak query berulang. */
+    /**
+     * Cache id master data per nama, supaya tidak query berulang. Nilai null
+     * berarti nama itu sudah dicari dan memang tidak ada.
+     *
+     * @var array<string, int|null>
+     */
     private array $masterCache = [];
 
     public function collection(Collection $rows): void
@@ -311,6 +344,8 @@ class PasienImport implements ToCollection, WithHeadingRow, SkipsEmptyRows, With
     private function importRow(Collection $row, int $line): void
     {
         $jenisKebutuhan = $this->asNullableString($row['jenis'] ?? null);
+        $jenisPenanganan = $this->asNullableString($row['jenis_penanganan'] ?? null);
+        $opd = $this->asNullableString($row['opd'] ?? null);
 
         // Validasi nilai dasar dulu, sebelum master data dibuat. Baris yang
         // datanya tidak lengkap tidak boleh meninggalkan master data baru.
@@ -343,16 +378,31 @@ class PasienImport implements ToCollection, WithHeadingRow, SkipsEmptyRows, With
             return;
         }
 
-        // Master data: dicocokkan menurut nama, dibuat kalau belum ada.
-        $kecamatanId = $this->resolveId(Kecamatan::class, $basic->validated()['regency']);
-        $kelurahanId = $this->resolveId(Kelurahan::class, $basic->validated()['village'], ['kecamatan_id' => $kecamatanId]);
+        // Master data: dicocokkan menurut nama dan tidak pernah dibuat baru dari
+        // file, supaya salah ketik tidak diam-diam menambah master data.
+        $validated = $basic->validated();
+        $kecamatanId = $this->resolveId(Kecamatan::class, $validated['regency'], [], 'Kecamatan');
+        $kelurahanId = $this->resolveId(Kelurahan::class, $validated['village'], ['kecamatan_id' => $kecamatanId], 'Kelurahan');
         $jenisKebutuhanId = $jenisKebutuhan === null
             ? null
-            : $this->resolveId(JenisKebutuhan::class, $jenisKebutuhan);
+            : $this->resolveId(JenisKebutuhan::class, $jenisKebutuhan, [], 'Jenis kebutuhan');
+        $jenisPenangananId = $jenisPenanganan === null
+            ? null
+            : $this->resolveId(JenisPenanganan::class, $jenisPenanganan, [], 'Jenis penanganan');
+        $opdId = $opd === null
+            ? null
+            : $this->resolveId(Opd::class, $opd, [], 'OPD');
 
-        $payload = array_merge($basic->validated(), [
-            'faskes_id' => $this->resolveId(Faskes::class, $basic->validated()['faskes']),
-            'puskesmas_id' => $this->resolveId(Puskesmas::class, $basic->validated()['puskesmas_wilker']),
+        // Baris kebutuhan hanya bisa dibuat kalau ketiga relasinya terisi.
+        $buatKebutuhan = $jenisKebutuhanId !== null && $jenisPenangananId !== null && $opdId !== null;
+
+        if ($buatKebutuhan) {
+            $this->pastikanRelasiKebutuhan($jenisKebutuhanId, $jenisPenangananId, $opdId, $jenisPenanganan, $opd);
+        }
+
+        $payload = array_merge($validated, [
+            'faskes_id' => $this->resolveId(Faskes::class, $validated['faskes'], [], 'Faskes'),
+            'puskesmas_id' => $this->resolveId(Puskesmas::class, $validated['puskesmas_wilker'], [], 'Puskesmas'),
             'kecamatan_id' => $kecamatanId,
             'kelurahan_id' => $kelurahanId,
 
@@ -469,25 +519,92 @@ class PasienImport implements ToCollection, WithHeadingRow, SkipsEmptyRows, With
             $this->inserted++;
         }
 
-        if ($jenisKebutuhanId !== null) {
-            $pasien->jenisKebutuhans()->syncWithoutDetaching([$jenisKebutuhanId]);
+        if ($jenisKebutuhanId === null) {
+            return;
+        }
+
+        // Relasi jenis kebutuhan di tabel pivot dipakai form pasien; baris
+        // pasien_kebutuhans dipakai Rekap Jenis Kebutuhan dan Tindak Lanjut.
+        $pasien->jenisKebutuhans()->syncWithoutDetaching([$jenisKebutuhanId]);
+
+        if (! $buatKebutuhan) {
+            return;
+        }
+
+        // updateOrCreate supaya import ulang dengan file yang sama tidak
+        // menggandakan baris kebutuhan.
+        PasienKebutuhan::query()->updateOrCreate([
+            'pasien_id' => $pasien->id,
+            'jenis_kebutuhan_id' => $jenisKebutuhanId,
+            'opd_id' => $opdId,
+            'jenis_penanganan_id' => $jenisPenangananId,
+        ], [
+            // need_detail NOT NULL di tabel, sedangkan kolomnya opsional di file.
+            'need_detail' => $this->asNullableString($row['detail_kebutuhan'] ?? null) ?? '-',
+        ]);
+    }
+
+    /**
+     * Jenis kebutuhan, jenis penanganan, dan OPD harus saling terhubung di
+     * master data. Kombinasi yang tidak ada di relasinya ditolak supaya pasien
+     * tidak mendapat baris kebutuhan yang tidak bisa ditindaklanjuti.
+     */
+    private function pastikanRelasiKebutuhan(
+        int $jenisKebutuhanId,
+        int $jenisPenangananId,
+        int $opdId,
+        string $jenisPenanganan,
+        string $opd
+    ): void {
+        $cocokPenanganan = JenisKebutuhan::query()
+            ->find($jenisKebutuhanId)
+            ?->jenisPenanganans()
+            ->whereKey($jenisPenangananId)
+            ->exists() ?? false;
+
+        if (! $cocokPenanganan) {
+            throw new MasterDataException(
+                "Jenis penanganan \"{$jenisPenanganan}\" tidak terdaftar pada jenis kebutuhan yang dipilih."
+            );
+        }
+
+        $cocokOpd = JenisPenanganan::query()
+            ->find($jenisPenangananId)
+            ?->opds()
+            ->whereKey($opdId)
+            ->exists() ?? false;
+
+        if (! $cocokOpd) {
+            throw new MasterDataException(
+                "OPD \"{$opd}\" tidak terdaftar pada jenis penanganan \"{$jenisPenanganan}\"."
+            );
         }
     }
 
     /**
      * Id master data untuk satu nama. Nama dicocokkan tanpa membedakan huruf
-     * besar/kecil; kalau belum ada, baris master dibuat dari nama di file.
+     * besar/kecil dan hanya dibaca dari master data; nama yang tidak ada
+     * menghasilkan MasterDataException supaya barisnya dilewati dengan pesan
+     * yang jelas. Master data tidak pernah ditambah dari file import.
      *
      * @param  class-string<\Illuminate\Database\Eloquent\Model>  $model
      * @param  array<string, mixed>  $scope  Kolom tambahan penentu baris, mis. kecamatan_id untuk kelurahan
+     * @param  string|null  $label  Nama tabel master pada pesan error
      */
-    private function resolveId(string $model, string $name, array $scope = []): int
+    private function resolveId(string $model, string $name, array $scope = [], ?string $label = null): int
     {
         $name = trim($name);
+        $label ??= Str::headline(class_basename($model));
         $cacheKey = $model . '|' . json_encode($scope) . '|' . mb_strtolower($name);
 
         if (isset($this->masterCache[$cacheKey])) {
-            return $this->masterCache[$cacheKey];
+            $id = $this->masterCache[$cacheKey];
+
+            if ($id === null) {
+                throw new MasterDataException("{$label} \"{$name}\" tidak ada di master data.");
+            }
+
+            return $id;
         }
 
         $query = $model::query()->whereRaw('LOWER(name) = ?', [mb_strtolower($name)]);
@@ -496,22 +613,27 @@ class PasienImport implements ToCollection, WithHeadingRow, SkipsEmptyRows, With
             $query->where($column, $value);
         }
 
-        $record = $query->first() ?? $model::query()->create(['name' => $name] + $scope);
+        $record = $query->first();
+
+        if ($record === null) {
+            $this->masterCache[$cacheKey] = null;
+
+            throw new MasterDataException("{$label} \"{$name}\" tidak ada di master data.");
+        }
 
         return $this->masterCache[$cacheKey] = (int) $record->getKey();
     }
 
     /**
-     * Sama seperti resolveId(), tetapi nilai kosong tetap kosong dan tidak
-     * membuat baris master baru.
+     * Sama seperti resolveId(), tetapi nilai kosong tetap kosong.
      *
      * @param  class-string<\Illuminate\Database\Eloquent\Model>  $model
      */
-    private function resolveOptionalId(string $model, mixed $value): ?int
+    private function resolveOptionalId(string $model, mixed $value, ?string $label = null): ?int
     {
         $name = $this->asNullableString($value);
 
-        return $name === null ? null : $this->resolveId($model, $name);
+        return $name === null ? null : $this->resolveId($model, $name, [], $label);
     }
 
     /**

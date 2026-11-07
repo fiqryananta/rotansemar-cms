@@ -29,13 +29,21 @@
             <div class="space-y-6">
                 <div class="grid gap-4 md:grid-cols-2">
                     <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-                        <h2 class="mb-3 text-sm font-semibold tracking-wide text-gray-500 uppercase">Informasi Pasien</h2>
+                        <div class="mb-3 flex items-center justify-between gap-3">
+                            <h2 class="text-sm font-semibold tracking-wide text-gray-500 uppercase">Informasi Pasien</h2>
+                            {{-- User OPD tidak punya izin pasiens.view, jadi detail pasien
+                                 dibuka lewat rute tindak-lanjut (aksesnya tetap mengikuti
+                                 kebutuhan yang sedang dibuka). --}}
+                            <a href="{{ route('tindak-lanjut.pasien', $kebutuhan->id) }}" class="inline-flex h-9 items-center rounded-md border border-gray-300 bg-white px-3 text-xs font-medium text-gray-700 transition hover:bg-gray-50" title="Lihat detail pasien">Detail Pasien</a>
+                        </div>
                         <div class="space-y-2 text-sm text-gray-700">
-                            <p><span class="text-gray-500">Nama:</span> <span class="font-medium text-gray-900">{{ $kebutuhan->pasien->name }}</span></p>
-                            <p><span class="text-gray-500">NIK:</span> {{ $kebutuhan->pasien->nik }}</p>
-                            <p><span class="text-gray-500">Alamat:</span> {{ $kebutuhan->pasien->address ?? '-' }}</p>
-                            @if ($kebutuhan->pasien->catatan_kebutuhan)
-                                <p><span class="text-gray-500">Catatan:</span> <span class="italic text-gray-700">{{ $kebutuhan->pasien->catatan_kebutuhan }}</span></p>
+                            {{-- Relasi bisa kosong kalau data master/pasien sudah dihapus,
+                                 jadi semua diakses null-safe agar halaman tidak error. --}}
+                            <p><span class="text-gray-500">Nama:</span> <span class="font-medium text-gray-900">{{ $kebutuhan->pasien?->name ?? '-' }}</span></p>
+                            <p><span class="text-gray-500">NIK:</span> {{ $kebutuhan->pasien?->nik ?? '-' }}</p>
+                            <p><span class="text-gray-500">Alamat:</span> {{ $kebutuhan->pasien?->address ?? '-' }}</p>
+                            @if ($kebutuhan->pasien?->catatan_kebutuhan)
+                                <p><span class="text-gray-500">Catatan:</span> <span class="italic text-gray-700">{{ $kebutuhan->pasien?->catatan_kebutuhan }}</span></p>
                             @endif
                         </div>
                     </div>
@@ -43,10 +51,10 @@
                     <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
                         <h2 class="mb-3 text-sm font-semibold tracking-wide text-gray-500 uppercase">Detail Kebutuhan</h2>
                         <div class="space-y-2 text-sm text-gray-700">
-                            <p><span class="text-gray-500">Jenis Kebutuhan:</span> <span class="font-medium text-gray-900">{{ $kebutuhan->jenisKebutuhan->name }}</span></p>
-                            <p><span class="text-gray-500">OPD:</span> {{ $kebutuhan->opd->name }}</p>
-                            <p><span class="text-gray-500">Jenis Penanganan:</span> {{ $kebutuhan->jenisPenanganan->name }}</p>
-                            <p><span class="text-gray-500">Uraian:</span> {{ $kebutuhan->need_detail }}</p>
+                            <p><span class="text-gray-500">Jenis Kebutuhan:</span> <span class="font-medium text-gray-900">{{ $kebutuhan->jenisKebutuhan?->name ?? '-' }}</span></p>
+                            <p><span class="text-gray-500">OPD:</span> {{ $kebutuhan->opd?->name ?? '-' }}</p>
+                            <p><span class="text-gray-500">Jenis Penanganan:</span> {{ $kebutuhan->jenisPenanganan?->name ?? '-' }}</p>
+                            <p><span class="text-gray-500">Uraian:</span> {{ $kebutuhan->need_detail ?? '-' }}</p>
                         </div>
                     </div>
                 </div>
@@ -55,7 +63,7 @@
                     <div class="flex items-center justify-between gap-3">
                         <h2 class="text-base font-semibold text-gray-900">Status Penanganan</h2>
                         <span class="inline-flex rounded-full border px-3 py-1 text-xs font-medium {{ $isTerminal ? 'border-gray-300 bg-gray-50 text-gray-700' : 'border-indigo-300 bg-indigo-50 text-indigo-700' }}">
-                            {{ $statusLabels[$kebutuhan->verification_status] ?? $kebutuhan->verification_status }}
+                            {{ $statusLabels[$kebutuhan->verification_status] ?? $kebutuhan->verification_status ?? '-' }}
                         </span>
                     </div>
 
@@ -66,45 +74,50 @@
                     @endif
                 </div>
 
-                @if (! $isTerminal)
-                    <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-                        <h2 class="mb-4 text-base font-semibold text-gray-900">Tambah Tindak Lanjut</h2>
-                        <form method="POST" action="{{ route('tindak-lanjut.tambahRiwayat', $kebutuhan->id) }}" enctype="multipart/form-data" class="space-y-4">
-                            @csrf
-                            <div>
-                                <label for="status" class="block text-sm font-medium text-gray-700">Update Status <span class="text-red-500">*</span></label>
-                                <select id="status" name="status" class="mt-1 h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400">
-                                    <option value="">-- Pilih status --</option>
-                                    <option value="proses" @selected(old('status') === 'proses')>Proses</option>
-                                    <option value="pending_bantuan" @selected(old('status') === 'pending_bantuan')>Pending Bantuan</option>
-                                    <option value="selesai" @selected(old('status') === 'selesai')>Selesai</option>
-                                    <option value="tidak_layak" @selected(old('status') === 'tidak_layak')>Tidak Layak</option>
-                                </select>
-                                @error('status')<p class="mt-1 text-sm text-red-600">{{ $message }}</p>@enderror
-                            </div>
-                            <div>
-                                <label for="keterangan" class="block text-sm font-medium text-gray-700">Keterangan Tindak Lanjut</label>
-                                <textarea id="keterangan" name="keterangan" rows="4" class="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm">{{ old('keterangan') }}</textarea>
-                                @error('keterangan')<p class="mt-1 text-sm text-red-600">{{ $message }}</p>@enderror
-                            </div>
-                            <div>
-                                <label class="block text-sm font-medium text-gray-700">Foto Bukti</label>
-                                <div id="fotos-zone" class="mt-2 flex min-h-[96px] w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-4 py-5 text-center transition hover:border-indigo-400 hover:bg-indigo-50">
-                                    <div id="fotos-placeholder">
-                                        <i class="ti ti-upload mx-auto text-gray-400" style="font-size:2rem;" aria-hidden="true"></i>
-                                        <p class="mt-2 text-sm text-gray-600"><span class="font-semibold text-indigo-600">Klik untuk memilih</span> atau seret foto ke sini</p>
-                                        <p class="mt-1 text-xs text-gray-400">JPG, PNG, WEBP &middot; Minimal 1 foto</p>
-                                    </div>
-                                    <input id="fotos" name="fotos[]" type="file" accept="image/jpeg,image/png,image/webp" multiple class="hidden" />
+                {{-- Role Puskesmas hanya memantau tindak lanjut di wilayahnya, jadi
+                     formulir yang rutenya butuh tindak-lanjut.riwayat.create
+                     disembunyikan supaya tidak berujung 403 saat disimpan. --}}
+                @can('tindak-lanjut.riwayat.create')
+                    @if (! $isTerminal)
+                        <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+                            <h2 class="mb-4 text-base font-semibold text-gray-900">Tambah Tindak Lanjut</h2>
+                            <form method="POST" action="{{ route('tindak-lanjut.tambahRiwayat', $kebutuhan->id) }}" enctype="multipart/form-data" class="space-y-4">
+                                @csrf
+                                <div>
+                                    <label for="status" class="block text-sm font-medium text-gray-700">Update Status <span class="text-red-500">*</span></label>
+                                    <select id="status" name="status" class="mt-1 h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400">
+                                        <option value="">-- Pilih status --</option>
+                                        <option value="proses" @selected(old('status') === 'proses')>Proses</option>
+                                        <option value="pending_bantuan" @selected(old('status') === 'pending_bantuan')>Pending Bantuan</option>
+                                        <option value="selesai" @selected(old('status') === 'selesai')>Selesai</option>
+                                        <option value="tidak_layak" @selected(old('status') === 'tidak_layak')>Tidak Layak</option>
+                                    </select>
+                                    @error('status')<p class="mt-1 text-sm text-red-600">{{ $message }}</p>@enderror
                                 </div>
-                                <div id="fotos-preview" class="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5" style="display:none"></div>
-                                @error('fotos')<p class="mt-1 text-sm text-red-600">{{ $message }}</p>@enderror
-                                @error('fotos.*')<p class="mt-1 text-sm text-red-600">{{ $message }}</p>@enderror
-                            </div>
-                            <button type="submit" class="inline-flex h-10 items-center rounded-md bg-indigo-600 px-4 text-sm font-medium text-white transition hover:bg-indigo-700">Simpan Tindak Lanjut</button>
-                        </form>
-                    </div>
-                @endif
+                                <div>
+                                    <label for="keterangan" class="block text-sm font-medium text-gray-700">Keterangan Tindak Lanjut</label>
+                                    <textarea id="keterangan" name="keterangan" rows="4" class="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm">{{ old('keterangan') }}</textarea>
+                                    @error('keterangan')<p class="mt-1 text-sm text-red-600">{{ $message }}</p>@enderror
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700">Foto Bukti</label>
+                                    <div id="fotos-zone" class="mt-2 flex min-h-[96px] w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-4 py-5 text-center transition hover:border-indigo-400 hover:bg-indigo-50">
+                                        <div id="fotos-placeholder">
+                                            <i class="ti ti-upload mx-auto text-gray-400" style="font-size:2rem;" aria-hidden="true"></i>
+                                            <p class="mt-2 text-sm text-gray-600"><span class="font-semibold text-indigo-600">Klik untuk memilih</span> atau seret foto ke sini</p>
+                                            <p class="mt-1 text-xs text-gray-400">JPG, PNG, WEBP &middot; Minimal 1 foto</p>
+                                        </div>
+                                        <input id="fotos" name="fotos[]" type="file" accept="image/jpeg,image/png,image/webp" multiple class="hidden" />
+                                    </div>
+                                    <div id="fotos-preview" class="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5" style="display:none"></div>
+                                    @error('fotos')<p class="mt-1 text-sm text-red-600">{{ $message }}</p>@enderror
+                                    @error('fotos.*')<p class="mt-1 text-sm text-red-600">{{ $message }}</p>@enderror
+                                </div>
+                                <button type="submit" class="inline-flex h-10 items-center rounded-md bg-indigo-600 px-4 text-sm font-medium text-white transition hover:bg-indigo-700">Simpan Tindak Lanjut</button>
+                            </form>
+                        </div>
+                    @endif
+                @endcan
 
                 <div class="rounded-lg border border-gray-200 bg-white shadow-sm">
                     <div class="border-b border-gray-100 px-4 py-3">
@@ -136,7 +149,7 @@
                                                 <span class="text-sm text-gray-600">{{ $item->created_at }}</span>
                                             </div>
                                         </div>
-                                        <div class="mt-3 border-t border-gray-200 pt-3 text-sm text-gray-700 whitespace-pre-wrap">{{ $item->keterangan }}</div>
+                                        <div class="mt-3 border-t border-gray-200 pt-3 text-sm text-gray-700 whitespace-pre-wrap">{{ $item->keterangan ?? '-' }}</div>
                                         @if ($item->fotos->count() > 0)
                                             <div class="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
                                                 @foreach ($item->fotos as $foto)

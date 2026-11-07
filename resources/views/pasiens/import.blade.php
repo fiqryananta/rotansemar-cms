@@ -68,7 +68,7 @@
 
                 <div class="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                     <h2 class="mb-3 text-lg font-semibold text-gray-900">Format Template</h2>
-                    <p class="mb-3 text-sm text-gray-600">Formatnya mengikuti template SemarBetul (59 kolom). Kolom yang wajib terisi:</p>
+                    <p class="mb-3 text-sm text-gray-600">Formatnya mengikuti template SemarBetul, ditambah 3 kolom kebutuhan. Kolom yang wajib terisi:</p>
                     <ul class="space-y-2 text-sm text-gray-700">
                         @foreach ($templateColumns as $column)
                             <li class="rounded bg-gray-50 px-2 py-1 font-mono text-xs">{{ $column }}</li>
@@ -78,7 +78,9 @@
                     <p class="mt-4 text-xs text-gray-500">gender: L atau P.</p>
                     <p class="mt-1 text-xs text-gray-500">Tanggal: format YYYY-MM-DD atau tanggal Excel.</p>
                     <p class="mt-1 text-xs text-gray-500">Kolom Ya/Tidak diisi Ya atau Tidak.</p>
-                    <p class="mt-1 text-xs text-gray-500">faskes, puskesmas wilker, regency (kecamatan), village (kelurahan), pekerjaan, dan jenis diisi nama. Nama yang belum ada di master data akan dibuat otomatis.</p>
+                    <p class="mt-1 text-xs text-gray-500">faskes, puskesmas wilker, regency (kecamatan), village (kelurahan), pekerjaan, pekerjaan_kepala_keluarga, jenis, jenis_penanganan, dan opd diisi nama. Nama yang tidak ada di master data membuat barisnya dilewati, jadi unduh template dan pilih dari dropdown supaya tidak salah ketik.</p>
+                    <p class="mt-1 text-xs text-gray-500">Kolom village, jenis_penanganan, dan opd mengikuti kolom induknya. Isi regency dulu sebelum memilih kelurahan, jenis dulu sebelum memilih jenis_penanganan, lalu jenis_penanganan sebelum memilih opd.</p>
+                    <p class="mt-1 text-xs text-gray-500">jenis_penanganan, opd, dan detail_kebutuhan opsional. Kalau salah satunya dikosongkan, pasien tetap diimpor tetapi tidak masuk Rekap Jenis Kebutuhan maupun Tindak Lanjut.</p>
                     <p class="mt-1 text-xs text-gray-500">Kolom lain di luar template diabaikan. Unduh template untuk melihat susunan kolom lengkap.</p>
                 </div>
             </div>

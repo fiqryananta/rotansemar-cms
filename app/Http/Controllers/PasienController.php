@@ -164,6 +164,19 @@ class PasienController extends Controller
     {
         abort_unless($this->canAccessPasien($request->user(), $pasien), 403);
 
+        return $this->renderDetail($pasien);
+    }
+
+    /**
+     * Halaman detail pasien.
+     *
+     * Dipakai juga dari detail Tindak Lanjut, karena user OPD tidak punya izin
+     * pasiens.view dan tidak bisa membuka rute pasiens.show. Halaman asal bisa
+     * dioper lewat $backUrl supaya tombol Kembali tidak menuju daftar pasien
+     * yang tidak boleh dibuka user tersebut.
+     */
+    public function renderDetail(Pasien $pasien, ?string $backUrl = null)
+    {
         $pasien->load([
             'faskes:id,name',
             'puskesmas:id,name',
@@ -182,6 +195,7 @@ class PasienController extends Controller
             'pasien' => $pasien,
             'renderValue' => fn ($value) => blank($value) ? '-' : $value,
             'renderBoolean' => fn ($value) => is_null($value) ? '-' : ($value ? 'Ya' : 'Tidak'),
+            'backUrl' => $backUrl,
         ];
 
         return view('pasiens.show', $payload);
