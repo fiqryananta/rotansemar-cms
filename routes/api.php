@@ -26,6 +26,7 @@ Route::prefix('mobile/v1')->group(function (): void {
         Route::post('/faskes/visit-results', [FaskesController::class, 'storeVisitResult']);
 
         Route::get('/wilker/patients', [WilkerController::class, 'patients']);
+        Route::get('/wilker/semar-patients', [WilkerController::class, 'semarPatients']);
         Route::get('/wilker/patients/{pasien}', [WilkerController::class, 'show']);
         Route::get('/kegiatan-penyuluhan', [KegiatanPenyuluhanController::class, 'index']);
         Route::get('/kegiatan-penyuluhan/options', [KegiatanPenyuluhanController::class, 'options']);

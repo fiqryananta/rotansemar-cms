@@ -35,4 +35,13 @@ return [
         ],
     ],
 
+    'semar_betul' => [
+        'base_url' => env('SEMAR_BETUL_BASE_URL', 'https://app.dinkes.semarangkota.go.id/tb/api'),
+        'username' => env('SEMAR_BETUL_USERNAME'),
+        'password' => env('SEMAR_BETUL_PASSWORD'),
+        'timeout' => (int) env('SEMAR_BETUL_TIMEOUT', 30),
+        'cache_ttl' => (int) env('SEMAR_BETUL_CACHE_TTL', 600),
+        'max_pages' => (int) env('SEMAR_BETUL_MAX_PAGES', 50),
+    ],
+
 ];

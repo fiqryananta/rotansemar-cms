@@ -4,9 +4,14 @@ namespace App\Http\Controllers\Api\Mobile\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Faskes;
+use App\Models\Kecamatan;
+use App\Models\Kelurahan;
 use App\Models\MedicationPickup;
 use App\Models\Pasien;
+use App\Models\Puskesmas;
+use App\Models\User;
 use App\Models\VisitResult;
+use App\Services\SemarBetulService;
 use App\Support\ApiResponse;
 use App\Support\MobileAccessScope;
 use App\Support\MobilePatientTransformer;
@@ -14,6 +19,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
+use RuntimeException;
 
 class FaskesController extends Controller
 {
@@ -102,7 +108,11 @@ class FaskesController extends Controller
     }
 
     /**
-     * Get medication pickups for FASKES within a schedule date range.
+     * Get medication pickups for FASKES (paginated).
+     *
+     * Filters are optional: without start_date/end_date every pickup of the
+     * faskes is returned, newest schedule first. `search` matches patient
+     * name or NIK.
      */
     public function medicationPickups(Request $request): JsonResponse
     {
@@ -116,26 +126,41 @@ class FaskesController extends Controller
             'date' => 'nullable|date_format:Y-m-d',
             'start_date' => 'nullable|date_format:Y-m-d',
             'end_date' => 'nullable|date_format:Y-m-d',
+            'search' => 'nullable|string|max:100',
+            'page' => 'nullable|integer|min:1',
+            'per_page' => 'nullable|integer',
         ]);
 
-        $startDate = $request->input('start_date') ?? $request->input('date') ?? now()->format('Y-m-d');
-        $endDate = $request->input('end_date') ?? $request->input('date') ?? $startDate;
+        $startDate = $request->input('start_date') ?? $request->input('date');
+        $endDate = $request->input('end_date') ?? $request->input('date');
 
-        if ($endDate < $startDate) {
+        if ($startDate !== null && $endDate !== null && $endDate < $startDate) {
             return response()->json(ApiResponse::error('Tanggal akhir tidak boleh lebih awal dari tanggal mulai.', [], 422), 422);
         }
+
+        $search = trim((string) $request->input('search', ''));
+
+        $perPage = in_array((int) $request->input('per_page', 20), [10, 25, 50], true)
+            ? (int) $request->input('per_page', 20)
+            : 20;
 
         $faskesId = $request->user()->faskes_id ?? $request->user()->puskesmas?->faskes_id;
 
         $pickups = MedicationPickup::query()
             ->where('faskes_id', $faskesId)
-            ->whereDate('scheduled_date', '>=', $startDate)
-            ->whereDate('scheduled_date', '<=', $endDate)
+            ->when($startDate !== null, fn ($q) => $q->whereDate('scheduled_date', '>=', $startDate))
+            ->when($endDate !== null, fn ($q) => $q->whereDate('scheduled_date', '<=', $endDate))
+            ->when($search !== '', function ($q) use ($search) {
+                $q->whereHas('pasien', function ($pq) use ($search) {
+                    $pq->where('name', 'like', "%{$search}%")
+                        ->orWhere('nik', 'like', "%{$search}%");
+                });
+            })
             ->with(['pasien:id,name,nik', 'faskes:id,name'])
-            ->orderBy('scheduled_date')
+            ->orderByDesc('scheduled_date')
             ->orderBy('pickup_number')
-            ->get()
-            ->map(function ($pickup) {
+            ->paginate($perPage)
+            ->through(function ($pickup) {
                 return [
                     'id' => $pickup->id,
                     'pasien_id' => $pickup->pasien_id,
@@ -151,7 +176,7 @@ class FaskesController extends Controller
                 ];
             });
 
-        return response()->json(ApiResponse::success('Daftar pengambilan obat FASKES.', $pickups));
+        return response()->json(ApiResponse::paginated('Daftar pengambilan obat FASKES.', $pickups));
     }
 
     /**
@@ -281,7 +306,9 @@ class FaskesController extends Controller
     }
 
     /**
-     * Get visit results for FASKES
+     * Get visit results for FASKES (paginated).
+     *
+     * `search` matches patient name or NIK. Newest visit first.
      */
     public function visitResults(Request $request): JsonResponse
     {
@@ -293,16 +320,27 @@ class FaskesController extends Controller
 
         $request->validate([
             'visit_type' => 'nullable|in:investigasi_kasus,kunjungan_rumah,kunjungan_mangkir',
-            'per_page' => 'integer|in:10,25,50',
+            'search' => 'nullable|string|max:100',
+            'page' => 'nullable|integer|min:1',
+            'per_page' => 'nullable|integer|in:10,25,50',
         ]);
 
-        $perPage = (int) $request->input('per_page', 10);
+        $perPage = in_array((int) $request->input('per_page', 10), [10, 25, 50], true)
+            ? (int) $request->input('per_page', 10)
+            : 10;
+        $search = trim((string) $request->input('search', ''));
         $faskesId = $request->user()->faskes_id;
 
         $query = VisitResult::query()
             ->where('faskes_id', $faskesId)
             ->when($request->filled('visit_type'), function ($q) use ($request) {
                 $q->where('visit_type', $request->input('visit_type'));
+            })
+            ->when($search !== '', function ($q) use ($search) {
+                $q->whereHas('pasien', function ($pq) use ($search) {
+                    $pq->where('name', 'like', "%{$search}%")
+                        ->orWhere('nik', 'like', "%{$search}%");
+                });
             })
             ->with(['pasien:id,name,nik', 'user:id,name'])
             ->orderByDesc('visit_date')
@@ -349,7 +387,9 @@ class FaskesController extends Controller
         }
 
         $validated = $request->validate([
-            'pasien_id' => 'required|exists:pasiens,id',
+            'pasien_id' => 'nullable|required_without:semar_pasien_code|exists:pasiens,id',
+            'semar_pasien_code' => 'nullable|required_without:pasien_id|string|max:50',
+            'semar_tahun' => 'nullable|integer|between:2020,' . (now()->year + 1),
             'visit_type' => 'required|in:investigasi_kasus,kunjungan_rumah,kunjungan_mangkir',
             'visit_date' => 'required|date_format:Y-m-d|before_or_equal:today',
             'visit_number' => 'nullable|integer|min:1',
@@ -430,16 +470,21 @@ class FaskesController extends Controller
             }
         }
 
-        $faskesId = $request->user()->faskes_id;
+        $faskesId = $request->user()->faskes_id ?? $request->user()->puskesmas?->faskes_id;
+
+        try {
+            $pasien = $this->resolveVisitResultPasien($request->user(), $validated, $faskesId);
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 422), 422);
+        }
 
         // Verify pasien belongs to this faskes
-        $pasien = Pasien::find($validated['pasien_id']);
-        if ($pasien->faskes_id !== $faskesId) {
+        if ((int) $pasien->faskes_id !== (int) $faskesId) {
             return response()->json(ApiResponse::error('Pasien tidak terdaftar di faskes Anda.', [], 403), 403);
         }
 
         $visitResult = VisitResult::create([
-            'pasien_id' => $validated['pasien_id'],
+            'pasien_id' => $pasien->id,
             'faskes_id' => $faskesId,
             'visit_type' => $validated['visit_type'],
             'visit_date' => $validated['visit_date'],
@@ -482,6 +527,126 @@ class FaskesController extends Controller
             'respondent_name' => $visitResult->respondent_name,
             'respondent_relation' => $visitResult->respondent_relation,
         ]), 201);
+    }
+
+    /**
+     * Resolves the patient of a visit result: an existing local patient
+     * (pasien_id) or one picked from Semar Betul (semar_pasien_code), which is
+     * matched by NIK and created locally when not present yet.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function resolveVisitResultPasien(User $user, array $validated, ?int $faskesId): Pasien
+    {
+        if (!empty($validated['pasien_id'])) {
+            $pasien = Pasien::query()->find($validated['pasien_id']);
+
+            if ($pasien === null) {
+                throw new RuntimeException('Pasien tidak ditemukan.');
+            }
+
+            return $pasien;
+        }
+
+        return $this->findOrCreateSemarPasien(
+            (string) $validated['semar_pasien_code'],
+            (int) ($validated['semar_tahun'] ?? now()->year),
+            $user,
+            $faskesId,
+        );
+    }
+
+    private function findOrCreateSemarPasien(
+        string $pasienCode,
+        int $tahun,
+        User $user,
+        ?int $faskesId,
+    ): Pasien {
+        try {
+            $data = app(SemarBetulService::class)->findPatient($tahun, $pasienCode);
+        } catch (RuntimeException $e) {
+            throw new RuntimeException('Gagal mengambil data Semar Betul: ' . $e->getMessage());
+        }
+
+        if ($data === null) {
+            throw new RuntimeException(
+                'Pasien tidak ditemukan pada data kunjungan Semar Betul tahun ' . $tahun . '.',
+            );
+        }
+
+        if (!$data['nik_complete']) {
+            throw new RuntimeException(
+                'NIK pasien dari Semar Betul tidak lengkap sehingga hasil kunjungan tidak dapat disimpan.',
+            );
+        }
+
+        $pasien = Pasien::query()->where('nik', $data['nik'])->first();
+        if ($pasien !== null) {
+            return $pasien;
+        }
+
+        if ($faskesId === null) {
+            throw new RuntimeException(
+                'Akun Anda belum terhubung ke faskes sehingga pasien baru tidak dapat dibuat.',
+            );
+        }
+
+        $gender = match (strtolower(trim((string) ($data['gender'] ?? '')))) {
+            'p', 'perempuan', 'female' => 'perempuan',
+            'l', 'laki-laki', 'male' => 'laki-laki',
+            default => null,
+        };
+
+        if ($gender === null) {
+            throw new RuntimeException('Jenis kelamin pasien dari Semar Betul tidak dikenali.');
+        }
+
+        $kecamatanId = $this->findMasterId(Kecamatan::class, $data['kecamatan'] ?? null)
+            ?? $user->kecamatan_id;
+        $kelurahanId = $this->findMasterId(Kelurahan::class, $data['kelurahan'] ?? null, $kecamatanId)
+            ?? $user->kelurahan_id;
+        $puskesmasId = $this->findMasterId(Puskesmas::class, $data['puskesmas'] ?? null)
+            ?? $user->puskesmas_id;
+
+        if ($kecamatanId === null || $kelurahanId === null || $puskesmasId === null) {
+            throw new RuntimeException(
+                'Wilayah atau puskesmas pasien dari Semar Betul belum tersedia pada data master.',
+            );
+        }
+
+        $address = trim((string) ($data['address'] ?? ''));
+        if ($address === '') {
+            $address = trim((string) ($data['kelurahan'] ?? '')) ?: '-';
+        }
+
+        return Pasien::query()->create([
+            'name' => $data['name'],
+            'nik' => $data['nik'],
+            'birth_date' => null,
+            'gender' => $gender,
+            'faskes_id' => $faskesId,
+            'puskesmas_id' => $puskesmasId,
+            'kecamatan_id' => $kecamatanId,
+            'kelurahan_id' => $kelurahanId,
+            'address' => $address,
+            'treatment_status' => null,
+        ]);
+    }
+
+    private function findMasterId(string $modelClass, ?string $name, ?int $parentKecamatanId = null): ?int
+    {
+        $name = trim((string) $name);
+        if ($name === '') {
+            return null;
+        }
+
+        return $modelClass::query()
+            ->when(
+                $parentKecamatanId !== null,
+                fn ($query) => $query->where('kecamatan_id', $parentKecamatanId),
+            )
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])
+            ->value('id');
     }
 
     /**
