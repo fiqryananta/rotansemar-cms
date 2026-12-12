@@ -1,25 +1,25 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\FaskesController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\FaskesController;
 use App\Http\Controllers\JenisKebutuhanController;
 use App\Http\Controllers\JenisPenangananController;
-use App\Http\Controllers\OpdController;
-use App\Http\Controllers\PasienController;
-use App\Http\Controllers\PekerjaanController;
 use App\Http\Controllers\KecamatanController;
 use App\Http\Controllers\KegiatanPenyuluhanController;
 use App\Http\Controllers\KelurahanController;
-use App\Http\Controllers\PuskesmasController;
-use App\Http\Controllers\StatistikController;
-use App\Http\Controllers\TindakLanjutController;
 use App\Http\Controllers\LaporanController;
 use App\Http\Controllers\MedicationPickupController;
-use App\Http\Controllers\UserController;
-use App\Http\Controllers\RoleController;
+use App\Http\Controllers\OpdController;
+use App\Http\Controllers\PasienController;
+use App\Http\Controllers\PekerjaanController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\PuskesmasController;
+use App\Http\Controllers\RoleController;
+use App\Http\Controllers\StatistikController;
+use App\Http\Controllers\TindakLanjutController;
+use App\Http\Controllers\UserController;
+use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
     return redirect()->route('login');
@@ -137,6 +137,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->middlewareFor(['create', 'store'], 'permission:pasiens.create')
         ->middlewareFor(['edit', 'update'], 'permission:pasiens.edit')
         ->middlewareFor('destroy', 'permission:pasiens.delete');
+    Route::get('pasiens/semar/search', [PasienController::class, 'semarSearch'])
+        ->middleware(['permission:pasiens.create', 'throttle:60,1'])
+        ->name('pasiens.semar.search');
+    Route::get('pasiens/semar/{semarCode}/input', [PasienController::class, 'semarInput'])
+        ->middleware('permission:pasiens.create')
+        ->name('pasiens.semar.input');
     Route::get('pasiens/import', [PasienController::class, 'importPage'])
         ->middleware(['permission:pasiens.create'])
         ->name('pasiens.import.index');

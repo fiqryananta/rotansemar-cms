@@ -42,10 +42,10 @@ class MedicationPickupApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonCount(2, 'data')
-            ->assertJsonPath('data.0.pickup_number', 1)
-            ->assertJsonPath('data.0.scheduled_date', '2026-01-01')
-            ->assertJsonPath('data.1.pickup_number', 2)
-            ->assertJsonPath('data.1.scheduled_date', '2026-01-05');
+            ->assertJsonPath('data.0.pickup_number', 2)
+            ->assertJsonPath('data.0.scheduled_date', '2026-01-05')
+            ->assertJsonPath('data.1.pickup_number', 1)
+            ->assertJsonPath('data.1.scheduled_date', '2026-01-01');
     }
 
     public function test_index_rejects_end_date_before_start_date(): void

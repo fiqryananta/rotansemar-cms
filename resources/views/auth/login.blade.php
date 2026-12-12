@@ -3,17 +3,18 @@
 
     // Tiap path berisi 2 periode identik sepanjang viewBox (0..2880), sehingga
     // animasi translateX(-50%) menghasilkan gelombang yang berulang mulus.
+    // Warna wave: kombinasi marun primary #7f2b23 dengan rose #c49a9b.
     $waves = [
         [
-            'class' => 'fill-sky-200/40 animate-wave-slow',
+            'class' => 'fill-[#c49a9b]/40 animate-wave-slow',
             'path' => 'M0,80 C240,20 480,20 720,80 C960,140 1200,140 1440,80 C1680,20 1920,20 2160,80 C2400,140 2640,140 2880,80 L2880,220 L0,220 Z',
         ],
         [
-            'class' => 'fill-sky-300/45 animate-wave-reverse',
+            'class' => 'fill-[#7f2b23]/20 animate-wave-reverse',
             'path' => 'M0,120 C240,60 480,60 720,120 C960,180 1200,180 1440,120 C1680,60 1920,60 2160,120 C2400,180 2640,180 2880,120 L2880,220 L0,220 Z',
         ],
         [
-            'class' => 'fill-cyan-400/45 animate-wave',
+            'class' => 'fill-[#7f2b23]/45 animate-wave',
             'path' => 'M0,160 C240,105 480,105 720,160 C960,215 1200,215 1440,160 C1680,105 1920,105 2160,160 C2400,215 2640,215 2880,160 L2880,220 L0,220 Z',
         ],
     ];
@@ -38,7 +39,7 @@
 @endsection
 
 @section('content')
-    <div class="rounded-2xl border border-white/80 bg-white/90 p-6 shadow-[0_18px_44px_rgba(2,132,199,0.18)] backdrop-blur">
+    <div class="rounded-2xl border border-white/80 bg-white/90 p-6 shadow-[0_18px_44px_rgba(127,43,35,0.18)] backdrop-blur">
         <div class="mb-6 text-center">
             <div class="mx-auto flex h-20 items-center justify-center p-2">
                 <img src="/images/logo-rotansemar.png" alt="Logo Rotan Semar" class="h-full w-full object-contain" />
@@ -98,7 +99,7 @@
                 </label>
             </div>
 
-            <button type="submit" class="h-10 w-full rounded-lg bg-linear-to-r from-cyan-500 to-sky-500 text-sm font-semibold text-white shadow-md shadow-cyan-200 transition hover:from-cyan-600 hover:to-sky-600">
+            <button type="submit" class="h-10 w-full rounded-lg bg-linear-to-r from-cyan-600 to-cyan-700 text-sm font-semibold text-white shadow-md shadow-cyan-200 transition hover:from-cyan-700 hover:to-cyan-800">
                 Masuk
             </button>
         </form>

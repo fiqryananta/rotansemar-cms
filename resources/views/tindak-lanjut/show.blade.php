@@ -225,8 +225,8 @@
     });
     zone.addEventListener('dragover', function (e) {
         e.preventDefault();
-        zone.style.borderColor = '#6366f1';
-        zone.style.background = '#eef2ff';
+        zone.style.borderColor = '#7f2b23';
+        zone.style.background = '#fbe8e5';
     });
     zone.addEventListener('dragleave', function () {
         zone.style.borderColor = '';

@@ -1,17 +1,13 @@
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full" @class(['dark' => ($appearance ?? 'system') == 'dark'])>
+{{-- Tema sengaja selalu terang. Sebelumnya layout ini menambahkan class .dark
+     saat OS dalam mode gelap, sehingga token --background menjadi hitam dan
+     seluruh halaman ikut gelap. --}}
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full">
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
 
         <script>
-            (function () {
-                const appearance = '{{ $appearance ?? "system" }}';
-                if (appearance === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-                    document.documentElement.classList.add('dark');
-                }
-            })();
-
             function resolveActionType(label) {
                 const text = label.toLowerCase();
 
@@ -151,11 +147,8 @@
 
         <style>
             html {
-                background-color: oklch(1 0 0);
-            }
-
-            html.dark {
-                background-color: oklch(0.145 0 0);
+                background-color: #ffffff;
+                color-scheme: light;
             }
 
             .ui-action-btn {
@@ -182,21 +175,21 @@
             }
 
             .ui-action-btn--import {
-                background: #25bdeb !important;
-                border-color: #1792b8 !important;
+                background: #a34a3f !important;
+                border-color: #7f2b23 !important;
                 color: #ffffff !important;
             }
 
             .ui-action-btn--add,
             .ui-action-btn--save {
-                background: #2563eb !important;
-                border-color: #1d4ed8 !important;
+                background: #7f2b23 !important;
+                border-color: #671f19 !important;
                 color: #ffffff !important;
             }
 
             .ui-action-btn--add:hover,
             .ui-action-btn--save:hover {
-                background: #1d4ed8 !important;
+                background: #671f19 !important;
             }
 
             .ui-action-btn--edit {
@@ -221,14 +214,14 @@
 
             .ui-action-btn--detail,
             .ui-action-btn--search {
-                background: #ecfeff !important;
-                border-color: #67e8f9 !important;
-                color: #0e7490 !important;
+                background: #fff5f4 !important;
+                border-color: #f5d2cd !important;
+                color: #7f2b23 !important;
             }
 
             .ui-action-btn--detail:hover,
             .ui-action-btn--search:hover {
-                background: #cffafe !important;
+                background: #fbe8e5 !important;
             }
 
             .ui-action-btn--download {
@@ -272,7 +265,7 @@
             }
 
             .location-view-trigger:hover {
-                color: #0891b2;
+                color: #7f2b23;
             }
 
             /* ── Custom Confirm Dialog ────────────────────────────── */
@@ -454,9 +447,9 @@
             .select2-container--default .select2-selection--single .select2-selection__arrow { height: 2.5rem; right: 0.5rem; }
             .select2-container--default.select2-container--focus .select2-selection--single,
             .select2-container--default.select2-container--open .select2-selection--single {
-                border-color: #6366f1;
+                border-color: #7f2b23;
                 outline: none;
-                box-shadow: 0 0 0 1px #6366f1;
+                box-shadow: 0 0 0 1px #7f2b23;
             }
             .select2-container--default.select2-container--disabled .select2-selection--single {
                 background-color: #f9fafb;
@@ -478,13 +471,15 @@
                 font-size: 0.875rem;
                 outline: none;
             }
-            .select2-search--dropdown .select2-search__field:focus { border-color: #6366f1; }
+            .select2-search--dropdown .select2-search__field:focus { border-color: #7f2b23; }
             .select2-results__option { font-size: 0.875rem; padding: 0.375rem 0.75rem; }
-            .select2-container--default .select2-results__option--highlighted[aria-selected] { background-color: #6366f1; }
-            .select2-container--default .select2-results__option[aria-selected="true"] { background-color: #eef2ff; color: #4f46e5; }
+            .select2-container--default .select2-results__option--highlighted[aria-selected] { background-color: #7f2b23; }
+            .select2-container--default .select2-results__option[aria-selected="true"] { background-color: #fbe8e5; color: #7f2b23; }
         </style>
     </head>
-    <body class="min-h-screen font-sans antialiased app-shell-bg">
+    <body class="min-h-screen font-sans antialiased">
+        @include('layouts.partials.loading-bar')
+
         @php
             $path = request()->path();
             $currentLabel = $path === 'dashboard'
@@ -690,11 +685,11 @@
                 okBtn.textContent    = ok;
 
                 if (color === 'blue') {
-                    iconWrap.style.background   = '#eff6ff';
-                    iconWrap.style.borderColor  = '#bfdbfe';
-                    iconEl.style.color          = '#2563eb';
-                    okBtn.style.background      = 'linear-gradient(135deg,#3b82f6 0%,#2563eb 100%)';
-                    okBtn.style.boxShadow       = '0 4px 12px rgba(37,99,235,0.3)';
+                    iconWrap.style.background   = '#fff5f4';
+                    iconWrap.style.borderColor  = '#f5d2cd';
+                    iconEl.style.color          = '#7f2b23';
+                    okBtn.style.background      = 'linear-gradient(135deg,#a34a3f 0%,#7f2b23 100%)';
+                    okBtn.style.boxShadow       = '0 4px 12px rgba(127,43,35,0.3)';
                 } else {
                     iconWrap.style.background   = '';
                     iconWrap.style.borderColor  = '';
@@ -764,7 +759,10 @@
             };
 
             function initSelect2(root) {
-                $(root || document).find('select:not([data-s2-init])').each(function () {
+                // Select2 dilewati untuk select yang ditandai data-native-select,
+                // mis. pilihan di dalam modal: lebar Select2 dihitung saat elemen
+                // masih display:none sehingga dropdown-nya bisa berdimensi nol.
+                $(root || document).find('select:not([data-s2-init]):not([data-native-select])').each(function () {
                     $(this).attr('data-s2-init', '1').select2(Object.assign({}, S2_BASE, {
                         width: this.classList.contains('w-full') ? '100%' : 'resolve',
                     }));
@@ -800,7 +798,7 @@
                     m.addedNodes.forEach(function (n) {
                         if (n.nodeType !== 1) return;
                         if (n.tagName === 'SELECT') initSelect2(n.parentElement);
-                        else if (n.querySelectorAll && n.querySelectorAll('select:not([data-s2-init])').length) initSelect2(n);
+                        else if (n.querySelectorAll && n.querySelectorAll('select:not([data-s2-init]):not([data-native-select])').length) initSelect2(n);
                     });
                     if (m.target && m.target.tagName === 'SELECT' && m.target.dataset.s2Init) {
                         try { $(m.target).trigger('change.select2'); } catch (e) {}

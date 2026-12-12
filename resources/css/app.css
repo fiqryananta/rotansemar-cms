@@ -65,6 +65,69 @@
     --animate-wave-reverse: wave-slide 18s linear infinite reverse;
 }
 
+/*
+ * Rebrand: warna biru primary aplikasi diganti menjadi marun #7f2b23.
+ *
+ * View di seluruh aplikasi memakai utility cyan-*, sky-*, blue-*, dan indigo-*
+ * langsung (bukan token --primary), jadi keempat skala Tailwind di-override di
+ * sini. Dengan begitu tombol, sidebar aktif, badge, link, focus ring, dan
+ * gradient lama ikut berubah tanpa menyentuh puluhan file view.
+ *
+ * Tiap keluarga sengaja diberi hue dan lightness sedikit berbeda supaya gradient
+ * lama yang memadukan dua keluarga (mis. from-sky-500 to-cyan-500) tetap punya
+ * arah warna. Nilai hex diturunkan dari OKLCH: cyan = hue asli #7f2b23 (28.6),
+ * sky/blue/indigo digeser perlahan ke arah rose #c49a9b dan dibuat makin gelap.
+ */
+@theme {
+    --color-cyan-50: #fff5f4;
+    --color-cyan-100: #fbe8e5;
+    --color-cyan-200: #f5d2cd;
+    --color-cyan-300: #e8b4ac;
+    --color-cyan-400: #ba6e64;
+    --color-cyan-500: #a34a3f;
+    --color-cyan-600: #7f2b23;
+    --color-cyan-700: #671f19;
+    --color-cyan-800: #501611;
+    --color-cyan-900: #3b100c;
+    --color-cyan-950: #220604;
+
+    --color-sky-50: #fbf1f1;
+    --color-sky-100: #f7e3e3;
+    --color-sky-200: #f1cecd;
+    --color-sky-300: #e4afae;
+    --color-sky-400: #b66a6a;
+    --color-sky-500: #9f4548;
+    --color-sky-600: #7b262c;
+    --color-sky-700: #631a20;
+    --color-sky-800: #4c1217;
+    --color-sky-900: #380c0f;
+    --color-sky-950: #1f0405;
+
+    --color-blue-50: #f8efed;
+    --color-blue-100: #f4e1dd;
+    --color-blue-200: #eeccc4;
+    --color-blue-300: #e1aea2;
+    --color-blue-400: #b36a59;
+    --color-blue-500: #9c4532;
+    --color-blue-600: #782614;
+    --color-blue-700: #601b0b;
+    --color-blue-800: #491206;
+    --color-blue-900: #360b04;
+    --color-blue-950: #1d0301;
+
+    --color-indigo-50: #f4ebeb;
+    --color-indigo-100: #f1ddde;
+    --color-indigo-200: #eac7c9;
+    --color-indigo-300: #dda9ac;
+    --color-indigo-400: #af636b;
+    --color-indigo-500: #973e4b;
+    --color-indigo-600: #741f2f;
+    --color-indigo-700: #5c1422;
+    --color-indigo-800: #460b17;
+    --color-indigo-900: #32060f;
+    --color-indigo-950: #1a0104;
+}
+
 @keyframes wave-slide {
     from {
         transform: translateX(0);
@@ -76,39 +139,39 @@
 }
 
 :root {
-    --background: oklch(0.982 0.014 95.4);
+    --background: #ffffff;
     --foreground: oklch(0.286 0.042 247.86);
     --card: oklch(0.997 0.006 95.35);
     --card-foreground: oklch(0.286 0.042 247.86);
     --popover: oklch(0.995 0.006 95.35);
     --popover-foreground: oklch(0.286 0.042 247.86);
-    --primary: oklch(0.612 0.164 212.4);
-    --primary-foreground: oklch(0.992 0.006 95.35);
-    --secondary: oklch(0.947 0.035 189.12);
-    --secondary-foreground: oklch(0.335 0.048 240.11);
-    --muted: oklch(0.958 0.012 214.02);
-    --muted-foreground: oklch(0.53 0.038 241.26);
+    --primary: oklch(0.413 0.118 28.64);
+    --primary-foreground: oklch(0.995 0.003 28.64);
+    --secondary: oklch(0.945 0.022 28.64);
+    --secondary-foreground: oklch(0.352 0.104 28.64);
+    --muted: oklch(0.958 0.01 28.64);
+    --muted-foreground: oklch(0.53 0.032 28.64);
     --accent: oklch(0.93 0.052 74.21);
-    --accent-foreground: oklch(0.335 0.048 240.11);
+    --accent-foreground: oklch(0.335 0.05 28.64);
     --destructive: oklch(0.577 0.245 27.325);
     --destructive-foreground: oklch(0.577 0.245 27.325);
-    --border: oklch(0.904 0.02 234.94);
-    --input: oklch(0.936 0.012 233.71);
-    --ring: oklch(0.713 0.111 214.58);
-    --chart-1: oklch(0.612 0.164 212.4);
+    --border: oklch(0.904 0.015 28.64);
+    --input: oklch(0.936 0.012 28.64);
+    --ring: oklch(0.62 0.098 28.64);
+    --chart-1: oklch(0.413 0.118 28.64);
     --chart-2: oklch(0.713 0.148 168.54);
     --chart-3: oklch(0.694 0.179 49.36);
     --chart-4: oklch(0.779 0.123 102.21);
     --chart-5: oklch(0.637 0.194 15.27);
     --radius: 1rem;
-    --sidebar: oklch(0.972 0.02 208.88);
-    --sidebar-foreground: oklch(0.274 0.046 248.12);
-    --sidebar-primary: oklch(0.612 0.164 212.4);
-    --sidebar-primary-foreground: oklch(0.992 0.006 95.35);
-    --sidebar-accent: oklch(0.92 0.03 198.16);
-    --sidebar-accent-foreground: oklch(0.274 0.046 248.12);
-    --sidebar-border: oklch(0.89 0.025 223.84);
-    --sidebar-ring: oklch(0.713 0.111 214.58);
+    --sidebar: oklch(0.972 0.012 28.64);
+    --sidebar-foreground: oklch(0.32 0.04 28.64);
+    --sidebar-primary: oklch(0.413 0.118 28.64);
+    --sidebar-primary-foreground: oklch(0.995 0.003 28.64);
+    --sidebar-accent: oklch(0.93 0.022 28.64);
+    --sidebar-accent-foreground: oklch(0.32 0.04 28.64);
+    --sidebar-border: oklch(0.89 0.018 28.64);
+    --sidebar-ring: oklch(0.62 0.098 28.64);
 }
 
 .dark {
@@ -157,22 +220,17 @@
 
     body {
         @apply bg-background text-foreground antialiased;
-        background-image:
-            radial-gradient(circle at top left, oklch(0.9 0.08 195 / 0.55), transparent 30%),
-            radial-gradient(circle at top right, oklch(0.9 0.09 75 / 0.45), transparent 22%),
-            linear-gradient(180deg, oklch(0.995 0.006 95.35), oklch(0.973 0.01 214.02));
-        background-attachment: fixed;
     }
 
     ::selection {
-        background: oklch(0.79 0.118 212.4 / 0.28);
-        color: oklch(0.24 0.036 247.86);
+        background: oklch(0.79 0.09 28.64 / 0.28);
+        color: oklch(0.24 0.045 28.64);
     }
 }
 
 @layer components {
     .bg-gray-50 {
-        background-color: color-mix(in oklab, white 76%, oklch(0.9 0.04 208.88)) !important;
+        background-color: color-mix(in oklab, white 76%, oklch(0.9 0.03 28.64)) !important;
     }
 
     .bg-white {
@@ -181,7 +239,7 @@
     }
 
     .border-gray-200 {
-        border-color: color-mix(in oklab, white 62%, oklch(0.62 0.06 224) 12%, black 2%) !important;
+        border-color: color-mix(in oklab, white 62%, oklch(0.62 0.05 28.64) 12%, black 2%) !important;
     }
 
     /*
@@ -245,22 +303,5 @@
         box-shadow:
             0 28px 80px rgb(15 23 42 / 0.11),
             0 6px 14px rgb(15 23 42 / 0.06) !important;
-    }
-
-    .app-shell-bg {
-        position: relative;
-        isolation: isolate;
-    }
-
-    .app-shell-bg::before {
-        content: '';
-        position: fixed;
-        inset: 0;
-        z-index: -1;
-        pointer-events: none;
-        background:
-            radial-gradient(circle at 18% 16%, rgb(34 197 94 / 0.08), transparent 18%),
-            radial-gradient(circle at 88% 12%, rgb(56 189 248 / 0.12), transparent 22%),
-            radial-gradient(circle at 72% 80%, rgb(245 158 11 / 0.1), transparent 20%);
     }
 }

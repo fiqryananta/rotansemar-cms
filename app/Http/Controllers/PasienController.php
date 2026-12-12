@@ -13,51 +13,156 @@ use App\Models\Opd;
 use App\Models\Pasien;
 use App\Models\Pekerjaan;
 use App\Models\Puskesmas;
+use App\Services\SemarBetulService;
+use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Maatwebsite\Excel\Facades\Excel;
+use RuntimeException;
 
 class PasienController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, SemarBetulService $semarBetul)
     {
-        $search = $request->search;
+        $search = trim((string) $request->input('search', ''));
         $perPage = in_array((int) $request->input('per_page', 10), [10, 25, 50], true)
             ? (int) $request->input('per_page', 10)
             : 10;
+        $tahun = (int) $request->input('tahun', now()->year);
+        if ($tahun < 2020 || $tahun > now()->year + 1) {
+            $tahun = now()->year;
+        }
 
-        $pasiens = $this->applyPasienScope(Pasien::query(), $request->user())
+        // Pasien lokal dipakai untuk dua hal: menandai pasien Semar yang sudah
+        // ada di Rotan Semar, dan tetap menampilkan pasien lokal yang tidak
+        // punya padanan di Semar pada tahun terpilih.
+        $localPasiens = $this->applyPasienScope(Pasien::query(), $request->user())
             ->with([
                 'faskes:id,name',
+                'puskesmas:id,name',
+                'kecamatan:id,name',
                 'kelurahan:id,name',
             ])
-            ->when($search, function ($query) use ($search) {
-                $query->where(function ($subQuery) use ($search) {
-                    $subQuery->where('name', 'like', '%' . $search . '%')
-                        ->orWhere('nik', 'like', '%' . $search . '%')
-                        ->orWhereHas('faskes', function ($faskesQuery) use ($search) {
-                            $faskesQuery->where('name', 'like', '%' . $search . '%');
-                        })
-                        ->orWhereHas('kelurahan', function ($kelurahanQuery) use ($search) {
-                            $kelurahanQuery->where('name', 'like', '%' . $search . '%');
-                        });
-                });
-            })
-            ->latest()
-            ->paginate($perPage)
-            ->withQueryString();
+            ->get();
+
+        $localByNik = $localPasiens
+            ->filter(fn (Pasien $pasien) => preg_match('/^\d{16}$/', (string) $pasien->nik) === 1)
+            ->keyBy('nik');
+
+        $semarError = null;
+        $semarPatients = collect();
+
+        try {
+            $semarPatients = $this->scopeSemarPatients(
+                $semarBetul->patients($tahun),
+                $request->user(),
+            );
+        } catch (RuntimeException $e) {
+            // Daftar lokal tetap tampil walau bridging Semar Betul sedang gagal.
+            $semarError = 'Data Semar Betul tidak dapat diambil: '.$e->getMessage();
+        }
+
+        $rows = collect();
+        $matchedNiks = [];
+
+        foreach ($semarPatients as $pasienSemar) {
+            $nik = (string) ($pasienSemar['nik'] ?? '');
+            $local = $nik !== '' ? $localByNik->get($nik) : null;
+
+            if ($local) {
+                $matchedNiks[$nik] = true;
+            }
+
+            $rows->push($this->pasienRow($pasienSemar, $local, $tahun));
+        }
+
+        foreach ($localPasiens as $pasien) {
+            if (isset($matchedNiks[(string) $pasien->nik])) {
+                continue;
+            }
+
+            $rows->push($this->pasienRow(null, $pasien, $tahun));
+        }
+
+        if ($search !== '') {
+            $needle = mb_strtolower($search);
+            $rows = $rows->filter(fn (array $row) => str_contains(mb_strtolower($row['name']), $needle)
+                || str_contains((string) $row['nik'], $search)
+                || str_contains(mb_strtolower((string) ($row['no_cm'] ?? '')), $needle)
+                || str_contains(mb_strtolower((string) ($row['tb_03'] ?? '')), $needle));
+        }
+
+        $rows = $rows->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
+
+        $page = Paginator::resolveCurrentPage();
+        $pasiens = new LengthAwarePaginator(
+            $rows->forPage($page, $perPage)->values(),
+            $rows->count(),
+            $perPage,
+            $page,
+            ['path' => route('pasiens.index'), 'query' => $request->query()],
+        );
 
         $payload = [
             'pasiens' => $pasiens,
             'links' => $pasiens->linkCollection(),
             'filters' => [
-                'search' => $search ?? '',
+                'search' => $search,
                 'per_page' => $perPage,
+                'tahun' => $tahun,
             ],
+            'semarError' => $semarError,
         ];
 
         return view('pasiens.index', $payload);
+    }
+
+    /**
+     * Satu baris daftar pasien: data Semar Betul bila ada, digabung dengan
+     * data lokal bila pasiennya sudah tercatat di Rotan Semar.
+     *
+     * @param  array<string, mixed>|null  $pasienSemar
+     */
+    private function pasienRow(?array $pasienSemar, ?Pasien $pasien, int $tahun): array
+    {
+        return [
+            'name' => $pasien?->name ?? (string) ($pasienSemar['name'] ?? '-'),
+            'nik' => $pasien?->nik ?? (string) ($pasienSemar['nik'] ?? ''),
+            'no_cm' => $pasienSemar['no_cm'] ?? null,
+            'tb_03' => $pasienSemar['tb_03'] ?? null,
+            'nik_complete' => $pasien !== null || (bool) ($pasienSemar['nik_complete'] ?? false),
+            'date' => $this->formatDate(
+                $pasien?->visit_date
+                ?? $pasien?->treatment_start_date
+                ?? ($pasienSemar['tgl_kunjungan'] ?? null)
+            ),
+            'treatment_start' => filled($pasien?->treatment_start_date)
+                ? $this->formatDate($pasien->treatment_start_date)
+                : null,
+            'faskes' => $pasien?->faskes?->name ?? ($pasienSemar['faskes'] ?? '-'),
+            'kelurahan' => $pasien?->kelurahan?->name ?? ($pasienSemar['kelurahan'] ?? '-'),
+            'local' => $pasien,
+            'semar' => $pasienSemar,
+            'tahun' => $tahun,
+        ];
+    }
+
+    private function formatDate(?string $value): string
+    {
+        if (blank($value)) {
+            return '-';
+        }
+
+        try {
+            return Carbon::parse($value)->format('d-m-Y');
+        } catch (\Throwable) {
+            return '-';
+        }
     }
 
     public function create()
@@ -65,6 +170,137 @@ class PasienController extends Controller
         $payload = $this->pasienFormOptions();
 
         return view('pasiens.create', $payload);
+    }
+
+    /**
+     * Form tambah pasien yang sudah terisi data dari Semar Betul.
+     *
+     * Dipakai tombol "Input Kebutuhan" pada daftar pasien untuk pasien Semar
+     * yang belum ada di Rotan Semar. Setelah disimpan lewat pasiens.store,
+     * pasien lokal beserta kebutuhannya terbentuk.
+     */
+    public function semarInput(Request $request, string $semarCode, SemarBetulService $semarBetul)
+    {
+        $tahun = (int) $request->input('tahun', now()->year);
+        if ($tahun < 2020 || $tahun > now()->year + 1) {
+            $tahun = now()->year;
+        }
+
+        try {
+            $pasienSemar = $semarBetul->findPatient($tahun, $semarCode);
+        } catch (RuntimeException $e) {
+            return redirect()
+                ->route('pasiens.index', ['tahun' => $tahun])
+                ->with('error', 'Gagal mengambil data Semar Betul: '.$e->getMessage());
+        }
+
+        abort_if($pasienSemar === null, 404, 'Pasien Semar Betul tidak ditemukan.');
+        abort_unless($this->canAccessSemarPatient($request->user(), $pasienSemar), 403);
+
+        if (! ($pasienSemar['nik_complete'] ?? false)) {
+            return redirect()
+                ->route('pasiens.index', ['tahun' => $tahun])
+                ->with('error', 'NIK pasien ini tidak lengkap di Semar Betul sehingga belum bisa ditambahkan otomatis.');
+        }
+
+        $local = Pasien::query()->where('nik', $pasienSemar['nik'])->first();
+
+        if ($local) {
+            if ($this->canAccessPasien($request->user(), $local)) {
+                return redirect()
+                    ->route('pasiens.edit', $local)
+                    ->with('info', 'Pasien sudah ada di Rotan Semar. Lengkapi data dan kebutuhan di halaman ini.');
+            }
+
+            return redirect()
+                ->route('pasiens.index', ['tahun' => $tahun])
+                ->with('error', 'Pasien dengan NIK ini sudah terdaftar di Rotan Semar.');
+        }
+
+        $payload = array_merge([
+            'pasien' => new Pasien($this->semarPrefill($pasienSemar)),
+            'semarSource' => $pasienSemar,
+            'semarYear' => $tahun,
+            'showSemarButton' => false,
+        ], $this->pasienFormOptions());
+
+        return view('pasiens.create', $payload);
+    }
+
+    /**
+     * Cari pasien pada bridging Semar Betul untuk mengisi form tambah pasien.
+     *
+     * Pencocokan memakai nama atau NIK (sebagian pun boleh), sama seperti
+     * pencarian di aplikasi mobile. Hanya NIK lengkap 16 digit yang bisa
+     * dipakai membuat pasien lokal karena kolom NIK bersifat unik dan wajib.
+     */
+    public function semarSearch(Request $request, SemarBetulService $semarBetul): JsonResponse
+    {
+        $validated = $request->validate([
+            'q' => ['required', 'string', 'min:3', 'max:100'],
+            'tahun' => ['nullable', 'integer', 'between:2020,'.(now()->year + 1)],
+        ]);
+
+        $tahun = (int) ($validated['tahun'] ?? now()->year);
+        $search = trim($validated['q']);
+
+        try {
+            $patients = $semarBetul->patients($tahun);
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal mengambil data Semar Betul: '.$e->getMessage(),
+            ], 502);
+        }
+
+        $needle = mb_strtolower($search);
+
+        $patients = $patients
+            ->filter(fn ($pasien) => is_array($pasien) && (
+                str_contains(mb_strtolower((string) ($pasien['name'] ?? '')), $needle)
+                || str_contains((string) ($pasien['nik'] ?? ''), $search)
+                || str_contains(mb_strtolower((string) ($pasien['no_cm'] ?? '')), $needle)
+                || str_contains(mb_strtolower((string) ($pasien['tb_03'] ?? '')), $needle)
+            ))
+            ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)
+            ->take(20)
+            ->values();
+
+        $registeredNiks = Pasien::query()
+            ->whereIn('nik', $patients->pluck('nik')->filter(
+                fn ($nik) => preg_match('/^\d{16}$/', (string) $nik) === 1
+            )->unique())
+            ->pluck('nik')
+            ->flip();
+
+        return response()->json([
+            'success' => true,
+            'data' => $patients->map(fn (array $pasien) => [
+                'name' => $pasien['name'],
+                'nik' => $pasien['nik'],
+                'no_cm' => $pasien['no_cm'] ?? null,
+                'tb_03' => $pasien['tb_03'] ?? null,
+                'nik_complete' => (bool) ($pasien['nik_complete'] ?? false),
+                'already_registered' => $registeredNiks->has($pasien['nik']),
+                'age' => $pasien['age'] ?? null,
+                'gender' => $pasien['gender'] ?? null,
+                'puskesmas' => $pasien['puskesmas'] ?? null,
+                'faskes' => $pasien['faskes'] ?? null,
+                'kecamatan' => $pasien['kecamatan'] ?? null,
+                'kelurahan' => $pasien['kelurahan'] ?? null,
+                'address' => $pasien['address'] ?? null,
+                'pekerjaan' => $pasien['pekerjaan'] ?? null,
+                'nama_kepala_keluarga' => $pasien['nama_kepala_keluarga'] ?? null,
+                'pekerjaan_kepala_keluarga' => $pasien['pekerjaan_kepala_keluarga'] ?? null,
+                'pola_asuh' => $pasien['pola_asuh'] ?? null,
+                'status_pernikahan_orang_tua' => $pasien['status_pernikahan_orang_tua'] ?? null,
+                'status_hamil' => $pasien['status_hamil'] ?? null,
+                'perilaku_merokok' => $pasien['perilaku_merokok'] ?? null,
+                'anggota_keluarga_merokok' => $pasien['anggota_keluarga_merokok'] ?? null,
+                'kepemilikan_jkn' => $pasien['kepemilikan_jkn'] ?? null,
+                'mendapatkan_bantuan' => $pasien['mendapatkan_bantuan'] ?? null,
+            ])->values(),
+        ]);
     }
 
     public function importPage(Request $request)
@@ -90,7 +326,7 @@ class PasienController extends Controller
     {
         abort_unless($this->isAdminUser($request->user()), 403);
 
-        return Excel::download(new PasienImportTemplateExport(), 'template-import-pasien.xlsx');
+        return Excel::download(new PasienImportTemplateExport, 'template-import-pasien.xlsx');
     }
 
     public function importStore(Request $request)
@@ -101,7 +337,7 @@ class PasienController extends Controller
             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:10240'],
         ]);
 
-        $import = new PasienImport();
+        $import = new PasienImport;
         Excel::import($import, $request->file('file'));
 
         $summary = $import->summary();
@@ -338,19 +574,19 @@ class PasienController extends Controller
                 ->with('jenisPenanganans:id')
                 ->whereIn('id', $jkIds)
                 ->get()
-                ->mapWithKeys(fn($jk) => [$jk->id => $jk->jenisPenanganans->pluck('id')->all()])
+                ->mapWithKeys(fn ($jk) => [$jk->id => $jk->jenisPenanganans->pluck('id')->all()])
                 ->toArray();
 
             foreach ($kebutuhansPayload as $index => $item) {
                 $jkId = (int) ($item['jenis_kebutuhan_id'] ?? 0);
                 $jpId = (int) ($item['jenis_penanganan_id'] ?? 0);
 
-                if (!$jkId || !$jpId) {
+                if (! $jkId || ! $jpId) {
                     continue;
                 }
 
                 $allowed = $allowedMap[$jkId] ?? [];
-                if (!in_array($jpId, $allowed, true)) {
+                if (! in_array($jpId, $allowed, true)) {
                     $validator->errors()->add("kebutuhans.$index.jenis_penanganan_id", 'Jenis penanganan tidak sesuai dengan jenis kebutuhan.');
                 }
             }
@@ -577,7 +813,7 @@ class PasienController extends Controller
 
     private function applyPasienScope($query, $user)
     {
-        if (!$user) {
+        if (! $user) {
             return $query;
         }
 
@@ -608,7 +844,7 @@ class PasienController extends Controller
 
     private function canAccessPasien($user, Pasien $pasien): bool
     {
-        if (!$user) {
+        if (! $user) {
             return false;
         }
 
@@ -640,7 +876,7 @@ class PasienController extends Controller
     private function enforcePasienScopePayload(array $validated, Request $request): array
     {
         $user = $request->user();
-        if (!$user) {
+        if (! $user) {
             return $validated;
         }
 
@@ -675,9 +911,219 @@ class PasienController extends Controller
         ];
     }
 
+    /**
+     * Batasi pasien Semar Betul sesuai wilayah user, memakai aturan yang sama
+     * dengan applyPasienScope: admin bebas, puskesmas/kecamatan/kelurahan hanya
+     * wilayahnya, role lain tidak mendapat data Semar.
+     *
+     * @param  Collection<int, array<string, mixed>>  $patients
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function scopeSemarPatients($patients, $user)
+    {
+        if (! $user) {
+            return collect();
+        }
+
+        $roles = $user->getRoleNames()->map(fn ($name) => strtolower((string) $name));
+
+        if ($roles->contains('admin')) {
+            return collect($patients)->values();
+        }
+
+        if ($roles->contains('puskesmas') && $user->puskesmas_id) {
+            $name = Puskesmas::query()->whereKey($user->puskesmas_id)->value('name');
+
+            return $this->filterSemarByMasterName($patients, 'puskesmas', $name, true);
+        }
+
+        if ($roles->contains('kecamatan') && $user->kecamatan_id) {
+            $name = Kecamatan::query()->whereKey($user->kecamatan_id)->value('name');
+
+            return $this->filterSemarByMasterName($patients, 'kecamatan', $name);
+        }
+
+        if ($roles->contains('kelurahan') && $user->kelurahan_id) {
+            $name = Kelurahan::query()->whereKey($user->kelurahan_id)->value('name');
+
+            return $this->filterSemarByMasterName($patients, 'kelurahan', $name);
+        }
+
+        return collect();
+    }
+
+    /**
+     * @param  Collection<int, array<string, mixed>>  $patients
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function filterSemarByMasterName($patients, string $field, ?string $masterName, bool $ignorePuskesmasPrefix = false)
+    {
+        $needle = $this->normalizeMasterName($masterName, $ignorePuskesmasPrefix);
+
+        if ($needle === '') {
+            return collect();
+        }
+
+        return collect($patients)
+            ->filter(fn ($pasien) => is_array($pasien)
+                && $this->normalizeMasterName($pasien[$field] ?? null, $ignorePuskesmasPrefix) === $needle)
+            ->values();
+    }
+
+    /**
+     * @param  array<string, mixed>  $patient
+     */
+    private function canAccessSemarPatient($user, array $patient): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        $roles = $user->getRoleNames()->map(fn ($name) => strtolower((string) $name));
+
+        if ($roles->contains('admin')) {
+            return true;
+        }
+
+        if ($roles->contains('puskesmas') && $user->puskesmas_id) {
+            $name = Puskesmas::query()->whereKey($user->puskesmas_id)->value('name');
+
+            return $this->normalizeMasterName($patient['puskesmas'] ?? null, true)
+                === $this->normalizeMasterName($name, true);
+        }
+
+        if ($roles->contains('kecamatan') && $user->kecamatan_id) {
+            $name = Kecamatan::query()->whereKey($user->kecamatan_id)->value('name');
+
+            return $this->normalizeMasterName($patient['kecamatan'] ?? null)
+                === $this->normalizeMasterName($name);
+        }
+
+        if ($roles->contains('kelurahan') && $user->kelurahan_id) {
+            $name = Kelurahan::query()->whereKey($user->kelurahan_id)->value('name');
+
+            return $this->normalizeMasterName($patient['kelurahan'] ?? null)
+                === $this->normalizeMasterName($name);
+        }
+
+        return false;
+    }
+
+    /**
+     * Petakan data Semar Betul ke kolom form pasien Rotan Semar.
+     *
+     * @param  array<string, mixed>  $patient
+     * @return array<string, mixed>
+     */
+    private function semarPrefill(array $patient): array
+    {
+        $kecamatanId = $this->matchMasterId(Kecamatan::class, $patient['kecamatan'] ?? null);
+        $kelurahanId = $this->matchMasterId(
+            Kelurahan::class,
+            $patient['kelurahan'] ?? null,
+            false,
+            $kecamatanId,
+        );
+
+        return [
+            'name' => (string) ($patient['name'] ?? ''),
+            'nik' => (string) ($patient['nik'] ?? ''),
+            'gender' => $this->normalizeSemarGender($patient['gender'] ?? null),
+            'faskes_id' => $this->matchMasterId(Faskes::class, $patient['faskes'] ?? null),
+            'puskesmas_id' => $this->matchMasterId(Puskesmas::class, $patient['puskesmas'] ?? null, true),
+            'kecamatan_id' => $kecamatanId,
+            'kelurahan_id' => $kelurahanId,
+            'address' => (string) ($patient['address'] ?? ''),
+            'pekerjaan_id' => $this->matchMasterId(Pekerjaan::class, $patient['pekerjaan'] ?? null),
+            'family_head_name' => (string) ($patient['nama_kepala_keluarga'] ?? ''),
+            'family_head_pekerjaan_id' => $this->matchMasterId(Pekerjaan::class, $patient['pekerjaan_kepala_keluarga'] ?? null),
+            'parenting_pattern' => (string) ($patient['pola_asuh'] ?? ''),
+            'parent_marital_status' => $this->normalizeSemarMaritalStatus($patient['status_pernikahan_orang_tua'] ?? null),
+            'pregnancy_status' => $this->semarYes($patient['status_hamil'] ?? null),
+            'smoking_behavior' => $this->semarYes($patient['perilaku_merokok'] ?? null),
+            'family_smoking_status' => $this->semarYes($patient['anggota_keluarga_merokok'] ?? null),
+            'jkn_ownership' => $this->semarYes($patient['kepemilikan_jkn'] ?? null),
+            'ever_received_assistance' => $this->semarYes($patient['mendapatkan_bantuan'] ?? null),
+        ];
+    }
+
+    /**
+     * Cocokkan nama master lokal dengan nama dari Semar Betul.
+     *
+     * @param  class-string  $model
+     */
+    private function matchMasterId(string $model, ?string $name, bool $ignorePuskesmasPrefix = false, ?int $kecamatanId = null): ?int
+    {
+        $needle = $this->normalizeMasterName($name, $ignorePuskesmasPrefix);
+
+        if ($needle === '') {
+            return null;
+        }
+
+        $query = $model::query()->select(['id', 'name']);
+
+        if ($model === Kelurahan::class && $kecamatanId !== null) {
+            $query->where('kecamatan_id', $kecamatanId);
+        }
+
+        foreach ($query->get() as $row) {
+            if ($this->normalizeMasterName($row->name, $ignorePuskesmasPrefix) === $needle) {
+                return $row->id;
+            }
+        }
+
+        return null;
+    }
+
+    private function normalizeMasterName(?string $value, bool $ignorePuskesmasPrefix = false): string
+    {
+        $value = mb_strtolower(trim((string) $value));
+
+        if ($ignorePuskesmasPrefix) {
+            $value = preg_replace('/^puskesmas\s+/', '', $value) ?? $value;
+        }
+
+        return $value;
+    }
+
+    private function normalizeSemarGender(?string $value): string
+    {
+        $normalized = mb_strtolower(trim((string) $value));
+
+        if (in_array($normalized, ['l', 'lk', 'laki-laki', 'laki laki', 'pria', 'male', 'm'], true)) {
+            return 'laki-laki';
+        }
+
+        if (in_array($normalized, ['p', 'pr', 'perempuan', 'wanita', 'female', 'f'], true)) {
+            return 'perempuan';
+        }
+
+        return '';
+    }
+
+    private function normalizeSemarMaritalStatus(?string $value): ?string
+    {
+        $normalized = mb_strtolower(trim((string) $value));
+
+        if (str_contains($normalized, 'cerai')) {
+            return 'cerai';
+        }
+
+        if (in_array($normalized, ['kawin', 'menikah', 'married'], true)) {
+            return 'menikah';
+        }
+
+        return null;
+    }
+
+    private function semarYes(?string $value): bool
+    {
+        return in_array(mb_strtolower(trim((string) $value)), ['ya', 'yes', '1', 'true'], true);
+    }
+
     private function isAdminUser($user): bool
     {
-        if (!$user) {
+        if (! $user) {
             return false;
         }
 
@@ -686,5 +1132,3 @@ class PasienController extends Controller
             ->contains('admin');
     }
 }
-
-

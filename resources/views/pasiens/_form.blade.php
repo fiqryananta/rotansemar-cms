@@ -106,10 +106,19 @@
             <div class="space-y-6" data-tab-panel="0">
 
         <section class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-            <div class="mb-4 flex items-center justify-between gap-3">
-                <div>
-                    <h2 class="text-lg font-semibold text-gray-900">Data Pasien</h2>
-                </div>
+            <div class="mb-4">
+                <h2 class="text-lg font-semibold text-gray-900">Data Pasien</h2>
+                @if ($showSemarButton ?? false)
+                    <button
+                        type="button"
+                        id="semar-pasien-open"
+                        data-no-unify
+                        class="mt-3 inline-flex h-10 items-center gap-2 rounded-md border border-cyan-300 bg-cyan-50 px-3 text-sm font-medium text-cyan-700 transition hover:bg-cyan-100"
+                    >
+                        <i class="ti ti-cloud-download" style="font-size:1rem;" aria-hidden="true"></i>
+                        Tambahkan Pasien Dari Semar Betul
+                    </button>
+                @endif
             </div>
 
             <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -603,6 +612,70 @@
         </div>
     </div>
 </div>
+
+{{-- Modal pencarian pasien Semar Betul. Sama seperti modal peta, letaknya di luar
+     <form> supaya tombol di dalamnya tidak ikut ter-submit. --}}
+@if ($showSemarButton ?? false)
+    <div
+        id="semar-pasien-modal"
+        class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/40 p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="semar-pasien-title"
+    >
+        <div class="flex w-full flex-col overflow-hidden rounded-xl bg-white shadow-xl" style="max-width:42rem;">
+            <div class="flex items-start justify-between gap-3 border-b border-gray-200 px-4 py-3">
+                <div class="min-w-0">
+                    <h2 id="semar-pasien-title" class="text-base font-semibold text-gray-900">Tambah Pasien dari Semar Betul</h2>
+                    <p class="mt-1 text-xs text-gray-500">Cari berdasarkan NIK atau nama. Ketik minimal 3 karakter untuk melihat saran.</p>
+                </div>
+                <button
+                    type="button"
+                    id="semar-pasien-close"
+                    data-no-unify
+                    aria-label="Tutup"
+                    class="inline-flex h-9 shrink-0 items-center justify-center rounded-md border border-gray-300 bg-white px-3 text-gray-500 transition hover:bg-gray-50"
+                >
+                    <i class="ti ti-x" style="font-size:1rem;" aria-hidden="true"></i>
+                </button>
+            </div>
+
+            <div class="space-y-3 px-4 py-4">
+                <div class="flex flex-col gap-2 sm:flex-row">
+                    <div class="relative flex-1">
+                        <i class="ti ti-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" style="font-size:1rem;" aria-hidden="true"></i>
+                        <input
+                            id="semar-pasien-search"
+                            type="text"
+                            autocomplete="off"
+                            class="h-10 w-full rounded-md border border-gray-300 pl-10 pr-3 text-sm"
+                            placeholder="Cari NIK atau nama pasien..."
+                        />
+                    </div>
+                    <select id="semar-pasien-tahun" data-native-select class="h-10 rounded-md border border-gray-300 px-3 text-sm">
+                        @for ($semarYear = now()->year; $semarYear >= max(2020, now()->year - 10); $semarYear--)
+                            <option value="{{ $semarYear }}">{{ $semarYear }}</option>
+                        @endfor
+                    </select>
+                </div>
+
+                <p id="semar-pasien-status" class="text-xs text-gray-500">Ketik minimal 3 karakter.</p>
+
+                <div id="semar-pasien-results" class="max-h-80 space-y-2 overflow-y-auto"></div>
+            </div>
+
+            <div class="flex flex-col gap-3 border-t border-gray-200 px-4 py-3 sm:flex-row sm:items-center">
+                <p class="text-xs text-gray-500">
+                    Tanggal lahir tidak tersedia di data Semar Betul, silakan isi manual setelah data terisi.
+                </p>
+                <div class="flex gap-3 sm:ml-auto">
+                    <button type="button" id="semar-pasien-cancel" data-no-unify class="inline-flex h-10 items-center rounded-md border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 transition hover:bg-gray-50">Batal</button>
+                    <button type="button" id="semar-pasien-add" data-no-unify disabled class="inline-flex h-10 items-center rounded-md bg-cyan-600 px-4 text-sm font-medium text-white transition hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-50">Tambah</button>
+                </div>
+            </div>
+        </div>
+    </div>
+@endif
 
 <template id="kebutuhan-template">
     <div class="kebutuhan-row rounded-lg border border-gray-200 bg-gray-50 p-4" data-row-index="__INDEX__">
@@ -1254,3 +1327,364 @@
 })();
 </script>
 @endpush
+
+@if ($showSemarButton ?? false)
+@push('scripts')
+<script>
+(function () {
+    const openBtn = document.getElementById('semar-pasien-open');
+    const overlay = document.getElementById('semar-pasien-modal');
+
+    if (!openBtn || !overlay) {
+        return;
+    }
+
+    const closeBtn = document.getElementById('semar-pasien-close');
+    const cancelBtn = document.getElementById('semar-pasien-cancel');
+    const searchInput = document.getElementById('semar-pasien-search');
+    const yearSelect = document.getElementById('semar-pasien-tahun');
+    const statusEl = document.getElementById('semar-pasien-status');
+    const resultsEl = document.getElementById('semar-pasien-results');
+    const addBtn = document.getElementById('semar-pasien-add');
+    const searchUrl = @json(route('pasiens.semar.search'));
+
+    let timer = null;
+    let controller = null;
+    let results = [];
+    let selected = null;
+
+    const normalize = (value) => String(value == null ? '' : value).trim().toLowerCase();
+
+    const isYes = (value) => ['ya', 'yes', '1', 'true'].includes(normalize(value));
+
+    /*
+     * Cocokkan nama dari Semar Betul dengan <option> master lokal. Prefix
+     * "Puskesmas " diabaikan untuk puskesmas, karena master lokal kadang
+     * menyimpan nama tanpa prefix itu.
+     */
+    const findOption = (select, text, ignorePuskesmasPrefix) => {
+        if (!select || !text) {
+            return null;
+        }
+
+        const needle = normalize(text);
+        const targetLabel = ignorePuskesmasPrefix ? needle.replace(/^puskesmas\s+/, '') : needle;
+
+        return Array.from(select.options).find((option) => {
+            if (!option.value) {
+                return false;
+            }
+
+            let label = normalize(option.textContent);
+            if (ignorePuskesmasPrefix) {
+                label = label.replace(/^puskesmas\s+/, '');
+            }
+
+            return label === targetLabel;
+        }) || null;
+    };
+
+    const setSelectByText = (id, text, ignorePuskesmasPrefix = false) => {
+        const select = document.getElementById(id);
+        const option = findOption(select, text, ignorePuskesmasPrefix);
+
+        if (!option) {
+            return false;
+        }
+
+        select.value = option.value;
+        // Memicu Select2 (lewat setter yang dipatch di layout) dan, untuk
+        // kecamatan, menyaring ulang pilihan kelurahan.
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+
+        return true;
+    };
+
+    const setSelectValue = (id, value) => {
+        const select = document.getElementById(id);
+        if (!select || !value) {
+            return;
+        }
+
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    const setValue = (id, value) => {
+        const el = document.getElementById(id);
+        if (!el || value == null || String(value).trim() === '') {
+            return;
+        }
+
+        el.value = String(value).trim();
+    };
+
+    const setCheckbox = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) {
+            el.checked = isYes(value);
+        }
+    };
+
+    const normalizeGender = (value) => {
+        const v = normalize(value);
+
+        if (['l', 'lk', 'laki-laki', 'laki laki', 'pria', 'male', 'm'].includes(v)) {
+            return 'laki-laki';
+        }
+
+        if (['p', 'pr', 'perempuan', 'wanita', 'female', 'f'].includes(v)) {
+            return 'perempuan';
+        }
+
+        return '';
+    };
+
+    const normalizeMaritalStatus = (value) => {
+        const v = normalize(value);
+
+        if (v.includes('cerai')) {
+            return 'cerai';
+        }
+
+        if (['kawin', 'menikah', 'married'].includes(v)) {
+            return 'menikah';
+        }
+
+        return '';
+    };
+
+    const setStatus = (message, className) => {
+        statusEl.textContent = message;
+        statusEl.className = className || 'text-xs text-gray-500';
+    };
+
+    const close = () => {
+        overlay.classList.add('hidden');
+        overlay.classList.remove('flex');
+        openBtn.focus();
+    };
+
+    const reset = () => {
+        clearTimeout(timer);
+        if (controller) {
+            controller.abort();
+            controller = null;
+        }
+
+        results = [];
+        selected = null;
+        searchInput.value = '';
+        resultsEl.innerHTML = '';
+        addBtn.disabled = true;
+        setStatus('Ketik minimal 3 karakter.');
+    };
+
+    const open = () => {
+        reset();
+        overlay.classList.remove('hidden');
+        overlay.classList.add('flex');
+        searchInput.focus();
+    };
+
+    const selectResult = (index) => {
+        selected = results[index];
+
+        Array.from(resultsEl.children).forEach((row, rowIndex) => {
+            const isSelected = rowIndex === index;
+            // Kelas dasar dilepas saat terpilih supaya tidak berebut dengan
+            // warna sorotan (keduanya punya spesifisitas yang sama).
+            row.classList.toggle('border-gray-200', !isSelected);
+            row.classList.toggle('border-cyan-500', isSelected);
+            row.classList.toggle('bg-cyan-50', isSelected);
+            row.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+        });
+
+        addBtn.disabled = !selected.nik_complete || selected.already_registered;
+
+        if (!selected.nik_complete) {
+            setStatus('NIK pasien ini tidak lengkap di Semar Betul, sehingga belum bisa ditambahkan otomatis.', 'text-xs text-amber-700');
+        } else if (selected.already_registered) {
+            setStatus('Pasien dengan NIK ini sudah terdaftar.', 'text-xs text-rose-700');
+        } else {
+            setStatus('Dipilih: ' + selected.name + ' - ' + selected.nik, 'text-xs text-gray-600');
+        }
+    };
+
+    const renderResults = () => {
+        resultsEl.innerHTML = '';
+
+        if (results.length === 0) {
+            setStatus('Pasien tidak ditemukan.');
+            return;
+        }
+
+        results.forEach((patient, index) => {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.setAttribute('aria-pressed', 'false');
+            row.className = 'w-full rounded-lg border border-gray-200 px-3 py-2 text-left transition hover:bg-gray-50';
+
+            const badge = !patient.nik_complete
+                ? 'NIK tidak lengkap'
+                : (patient.already_registered ? 'Sudah terdaftar' : '');
+            const badgeClass = !patient.nik_complete
+                ? 'border-amber-200 bg-amber-50 text-amber-700'
+                : 'border-rose-200 bg-rose-50 text-rose-700';
+
+            const region = [patient.kelurahan, patient.kecamatan].filter(Boolean).join(', ');
+            const secondary = [patient.no_cm, patient.puskesmas, region].filter(Boolean).join(' · ');
+
+            const main = document.createElement('p');
+            main.className = 'truncate text-sm font-semibold text-gray-900';
+            main.textContent = patient.name + ' - ' + (patient.nik || '-');
+
+            const sub = document.createElement('p');
+            sub.className = 'mt-0.5 truncate text-xs text-gray-500';
+            sub.textContent = secondary;
+
+            const textWrap = document.createElement('div');
+            textWrap.className = 'min-w-0';
+            textWrap.appendChild(main);
+            textWrap.appendChild(sub);
+
+            const rowInner = document.createElement('div');
+            rowInner.className = 'flex items-start justify-between gap-3';
+            rowInner.appendChild(textWrap);
+
+            if (badge) {
+                const chip = document.createElement('span');
+                chip.className = 'shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ' + badgeClass;
+                chip.textContent = badge;
+                rowInner.appendChild(chip);
+            }
+
+            row.appendChild(rowInner);
+            row.addEventListener('click', () => selectResult(index));
+            resultsEl.appendChild(row);
+        });
+
+        setStatus(results.length + ' pasien ditemukan.');
+    };
+
+    const load = () => {
+        const query = searchInput.value.trim();
+
+        if (query.length < 3) {
+            results = [];
+            selected = null;
+            resultsEl.innerHTML = '';
+            addBtn.disabled = true;
+            setStatus('Ketik minimal 3 karakter.');
+            return;
+        }
+
+        if (controller) {
+            controller.abort();
+        }
+        controller = new AbortController();
+
+        setStatus('Mencari pasien...');
+
+        const url = searchUrl
+            + '?q=' + encodeURIComponent(query)
+            + '&tahun=' + encodeURIComponent(yearSelect.value);
+
+        fetch(url, {
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+        })
+            .then((response) => {
+                if (!response.ok) {
+                    throw new Error('HTTP ' + response.status);
+                }
+
+                return response.json();
+            })
+            .then((payload) => {
+                results = Array.isArray(payload.data) ? payload.data : [];
+                selected = null;
+                addBtn.disabled = true;
+                renderResults();
+            })
+            .catch((error) => {
+                if (error.name === 'AbortError') {
+                    return;
+                }
+
+                results = [];
+                selected = null;
+                resultsEl.innerHTML = '';
+                addBtn.disabled = true;
+                setStatus('Gagal mencari pasien. Coba lagi.', 'text-xs text-rose-600');
+            });
+    };
+
+    const apply = () => {
+        if (!selected || addBtn.disabled) {
+            return;
+        }
+
+        setValue('name', selected.name);
+        if (selected.nik_complete) {
+            setValue('nik', selected.nik);
+        }
+        setValue('address', selected.address);
+        setSelectValue('gender', normalizeGender(selected.gender));
+
+        // Urutan penting: kecamatan harus dipilih dulu supaya daftar kelurahan
+        // dibangun ulang sebelum kelurahan dicari.
+        setSelectByText('kecamatan_id', selected.kecamatan);
+        setSelectByText('kelurahan_id', selected.kelurahan);
+        setSelectByText('puskesmas_id', selected.puskesmas, true);
+        setSelectByText('faskes_id', selected.faskes);
+        setSelectByText('pekerjaan_id', selected.pekerjaan);
+        setSelectByText('family_head_pekerjaan_id', selected.pekerjaan_kepala_keluarga);
+
+        setValue('family_head_name', selected.nama_kepala_keluarga);
+        setValue('parenting_pattern', selected.pola_asuh);
+        setSelectValue('parent_marital_status', normalizeMaritalStatus(selected.status_pernikahan_orang_tua));
+
+        setCheckbox('pregnancy_status', selected.status_hamil);
+        setCheckbox('smoking_behavior', selected.perilaku_merokok);
+        setCheckbox('family_smoking_status', selected.anggota_keluarga_merokok);
+        setCheckbox('jkn_ownership', selected.kepemilikan_jkn);
+        setCheckbox('ever_received_assistance', selected.mendapatkan_bantuan);
+
+        close();
+
+        // Tanggal lahir tidak ada di Semar Betul; arahkan kursor ke sana.
+        document.getElementById('birth_date')?.focus();
+    };
+
+    openBtn.addEventListener('click', open);
+    closeBtn.addEventListener('click', close);
+    cancelBtn.addEventListener('click', close);
+    addBtn.addEventListener('click', apply);
+
+    overlay.addEventListener('click', (event) => {
+        if (event.target === overlay) {
+            close();
+        }
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !overlay.classList.contains('hidden')) {
+            close();
+        }
+    });
+
+    searchInput.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(load, 400);
+    });
+
+    yearSelect.addEventListener('change', () => {
+        if (searchInput.value.trim().length >= 3) {
+            load();
+        }
+    });
+})();
+</script>
+@endpush
+@endif

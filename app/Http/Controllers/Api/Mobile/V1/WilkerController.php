@@ -3,8 +3,14 @@
 namespace App\Http\Controllers\Api\Mobile\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\Faskes;
+use App\Models\Kecamatan;
+use App\Models\Kelurahan;
 use App\Models\Pasien;
+use App\Models\Puskesmas;
+use App\Models\User;
 use App\Models\VisitResult;
+use App\Services\SemarBetulKunjunganService;
 use App\Services\SemarBetulService;
 use App\Support\ApiResponse;
 use App\Support\MobileAccessScope;
@@ -12,6 +18,7 @@ use App\Support\MobilePatientTransformer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Validation\Rule;
 use RuntimeException;
 
 class WilkerController extends Controller
@@ -76,31 +83,34 @@ class WilkerController extends Controller
     }
 
     /**
-     * Daftar pasien dari Bridging API Semar Betul untuk pemilihan pasien IKAS.
+     * Daftar pasien dari Bridging API Semar Betul untuk pemilihan pasien.
      *
-     * Endpoint sumber tidak mendukung search, sehingga SemarBetulService
-     * menarik (dan meng-cache) seluruh kunjungan tahun terpilih, lalu filter
-     * nama/NIK serta pagination dilakukan di sini.
+     * `scope=faskes` membatasi pasien ke faskes user (dipakai tab Faskes),
+     * `scope=wilker` memakai daftar Semar Betul tanpa filter wilayah karena
+     * endpoint sumber tidak mendukung filter wilayah.
      */
     public function semarPatients(Request $request, SemarBetulService $semarBetul): JsonResponse
     {
-        $access = MobileAccessScope::accessMatrix($request->user());
-
-        if (!$access['can_access_wilker']) {
-            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain WILKER.', [], 403), 403);
-        }
-
-        $request->validate([
+        $validated = $request->validate([
+            'scope' => ['nullable', Rule::in(['faskes', 'wilker'])],
             'tahun' => 'nullable|integer|between:2020,' . (now()->year + 1),
             'search' => 'nullable|string|max:100',
             'page' => 'nullable|integer|min:1',
             'per_page' => 'nullable|integer|in:10,20,25,50',
         ]);
 
-        $tahun = (int) $request->input('tahun', now()->year);
-        $search = trim((string) $request->input('search', ''));
-        $perPage = in_array((int) $request->input('per_page', 20), [10, 20, 25, 50], true)
-            ? (int) $request->input('per_page', 20)
+        $scope = $validated['scope'] ?? 'wilker';
+
+        if (!$this->scopeAllowed($request, $scope)) {
+            $domain = $scope === 'faskes' ? 'FASKES' : 'WILKER';
+
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain ' . $domain . '.', [], 403), 403);
+        }
+
+        $tahun = (int) ($validated['tahun'] ?? now()->year);
+        $search = trim((string) ($validated['search'] ?? ''));
+        $perPage = in_array((int) ($validated['per_page'] ?? 20), [10, 20, 25, 50], true)
+            ? (int) ($validated['per_page'] ?? 20)
             : 20;
 
         try {
@@ -110,6 +120,20 @@ class WilkerController extends Controller
                 ApiResponse::error('Gagal mengambil data Semar Betul: ' . $e->getMessage(), [], 502),
                 502,
             );
+        }
+
+        if ($scope === 'faskes') {
+            $scopeFilters = $this->semarVisitScopeFilters($request->user(), 'faskes');
+
+            if ($scopeFilters === null) {
+                $patients = collect();
+            } elseif ($scopeFilters !== []) {
+                $needle = mb_strtolower(trim($scopeFilters['faskes']));
+
+                $patients = $patients->filter(function (array $pasien) use ($needle) {
+                    return mb_strtolower(trim((string) ($pasien['faskes'] ?? ''))) === $needle;
+                })->values();
+            }
         }
 
         if ($search !== '') {
@@ -157,6 +181,352 @@ class WilkerController extends Controller
         ]);
 
         return response()->json(ApiResponse::paginated('Daftar pasien Semar Betul.', $paginator));
+    }
+
+    /**
+     * Daftar hasil kunjungan Semar Betul per jenis
+     * (kasus, rumah, mangkir, putus_obat) dengan pencarian nama/NIK.
+     *
+     * `scope=faskes` membatasi ke faskes user (tab Faskes), `scope=wilker`
+     * ke puskesmas/kecamatan/kelurahan user (tab Wilker). Admin melihat semua.
+     */
+    public function semarVisits(Request $request, SemarBetulKunjunganService $semarBetul): JsonResponse
+    {
+        $validated = $request->validate([
+            'jenis' => ['required', Rule::in(SemarBetulKunjunganService::JENIS)],
+            'scope' => ['nullable', Rule::in(['faskes', 'wilker'])],
+            'search' => ['nullable', 'string', 'max:100'],
+            'tahun' => ['nullable', 'integer', 'between:2015,' . (now()->year + 1)],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'in:10,20,25,50'],
+        ]);
+
+        $scope = $validated['scope'] ?? 'wilker';
+        $access = MobileAccessScope::accessMatrix($request->user());
+        $allowed = $scope === 'faskes'
+            ? (bool) ($access['can_access_faskes'] ?? false)
+            : (bool) ($access['can_access_wilker'] ?? false);
+
+        if (!$allowed) {
+            $domain = $scope === 'faskes' ? 'FASKES' : 'WILKER';
+
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain ' . $domain . '.', [], 403), 403);
+        }
+
+        $perPage = in_array((int) ($validated['per_page'] ?? 20), [10, 20, 25, 50], true)
+            ? (int) ($validated['per_page'] ?? 20)
+            : 20;
+
+        $scopeFilters = $this->semarVisitScopeFilters($request->user(), $scope);
+
+        if ($scopeFilters === null) {
+            return response()->json(ApiResponse::success(
+                'Daftar hasil kunjungan Semar Betul.',
+                [],
+                [
+                    'current_page' => 1,
+                    'last_page' => 1,
+                    'per_page' => $perPage,
+                    'total' => 0,
+                    'from' => null,
+                    'to' => null,
+                    'jenis' => $validated['jenis'],
+                ],
+            ));
+        }
+
+        try {
+            $result = $semarBetul->daftar($validated['jenis'], array_merge($scopeFilters, [
+                'search' => $validated['search'] ?? '',
+                'tahun' => $validated['tahun'] ?? null,
+                'page' => $validated['page'] ?? 1,
+                'per_page' => $perPage,
+            ]));
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
+        }
+
+        $meta = $result['meta'];
+
+        return response()->json(ApiResponse::success(
+            'Daftar hasil kunjungan Semar Betul.',
+            $result['data'],
+            [
+                'current_page' => (int) ($meta['page'] ?? 1),
+                'last_page' => (int) ($meta['total_pages'] ?? 1),
+                'per_page' => (int) ($meta['per_page'] ?? $perPage),
+                'total' => (int) ($meta['total'] ?? 0),
+                'from' => $meta['from'] ?? null,
+                'to' => $meta['to'] ?? null,
+                'jenis' => $validated['jenis'],
+            ],
+        ));
+    }
+
+    public function semarVisitOptions(Request $request, SemarBetulKunjunganService $semarBetul): JsonResponse
+    {
+        if (!$this->canAccessWilker($request)) {
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain WILKER.', [], 403), 403);
+        }
+
+        $validated = $request->validate([
+            'jenis' => ['required', Rule::in(SemarBetulKunjunganService::JENIS)],
+        ]);
+
+        try {
+            $options = $semarBetul->opsi($validated['jenis']);
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
+        }
+
+        return response()->json(ApiResponse::success('Opsi form kunjungan Semar Betul.', $options));
+    }
+
+    public function semarVisitDetail(
+        Request $request,
+        string $jenis,
+        int $id,
+        SemarBetulKunjunganService $semarBetul,
+    ): JsonResponse {
+        $scope = $this->requestedScope($request);
+
+        if (!$this->scopeAllowed($request, $scope)) {
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses ke data ini.', [], 403), 403);
+        }
+
+        if (!in_array($jenis, SemarBetulKunjunganService::JENIS, true)) {
+            return response()->json(ApiResponse::error('Jenis kunjungan tidak valid.', [], 422), 422);
+        }
+
+        try {
+            $detail = $semarBetul->detail($jenis, $id);
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
+        }
+
+        if ($detail === null || !$this->recordInScope($request->user(), $scope, $detail)) {
+            return response()->json(ApiResponse::error('Data kunjungan tidak ditemukan.', [], 404), 404);
+        }
+
+        return response()->json(ApiResponse::success('Detail kunjungan Semar Betul.', $detail));
+    }
+
+    public function storeSemarVisit(Request $request, SemarBetulKunjunganService $semarBetul): JsonResponse
+    {
+        if (!$this->canAccessWilker($request)) {
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain WILKER.', [], 403), 403);
+        }
+
+        $validated = $this->validateSemarVisit($request);
+
+        try {
+            $result = $semarBetul->simpan($validated);
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
+        }
+
+        return response()->json(
+            ApiResponse::success('Hasil kunjungan berhasil disimpan.', $result),
+            201,
+        );
+    }
+
+    public function updateSemarVisit(
+        Request $request,
+        string $jenis,
+        int $id,
+        SemarBetulKunjunganService $semarBetul,
+    ): JsonResponse {
+        $scope = $this->requestedScope($request);
+
+        if (!$this->scopeAllowed($request, $scope)) {
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses ke data ini.', [], 403), 403);
+        }
+
+        if (!in_array($jenis, SemarBetulKunjunganService::JENIS, true)) {
+            return response()->json(ApiResponse::error('Jenis kunjungan tidak valid.', [], 422), 422);
+        }
+
+        try {
+            $existing = $semarBetul->detail($jenis, $id);
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
+        }
+
+        if ($existing === null || !$this->recordInScope($request->user(), $scope, $existing)) {
+            return response()->json(ApiResponse::error('Data kunjungan tidak ditemukan.', [], 404), 404);
+        }
+
+        $validated = $this->validateSemarVisit($request, false);
+        $validated['jenis'] = $jenis;
+        $validated['id'] = $id;
+
+        try {
+            $result = $semarBetul->ubah($validated);
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
+        }
+
+        return response()->json(ApiResponse::success('Hasil kunjungan berhasil diperbarui.', $result));
+    }
+
+    public function destroySemarVisit(
+        Request $request,
+        string $jenis,
+        int $id,
+        SemarBetulKunjunganService $semarBetul,
+    ): JsonResponse {
+        $scope = $this->requestedScope($request);
+
+        if (!$this->scopeAllowed($request, $scope)) {
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses ke data ini.', [], 403), 403);
+        }
+
+        if (!in_array($jenis, SemarBetulKunjunganService::JENIS, true)) {
+            return response()->json(ApiResponse::error('Jenis kunjungan tidak valid.', [], 422), 422);
+        }
+
+        try {
+            $existing = $semarBetul->detail($jenis, $id);
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
+        }
+
+        if ($existing === null || !$this->recordInScope($request->user(), $scope, $existing)) {
+            return response()->json(ApiResponse::error('Data kunjungan tidak ditemukan.', [], 404), 404);
+        }
+
+        try {
+            $semarBetul->hapus($jenis, $id);
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
+        }
+
+        return response()->json(ApiResponse::success('Hasil kunjungan berhasil dihapus.'));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function validateSemarVisit(Request $request, bool $requireRequired = true): array
+    {
+        $required = $requireRequired ? 'required' : 'sometimes';
+
+        return $request->validate([
+            'jenis' => $requireRequired ? ['required', Rule::in(SemarBetulKunjunganService::JENIS)] : ['sometimes'],
+            'pasien' => [$required, 'string', 'max:50'],
+            'tgl_kunjungan' => [$required, 'date_format:Y-m-d'],
+            'tgl_mangkir' => ['nullable', 'date_format:Y-m-d'],
+            'tgl_info' => ['nullable', 'date_format:Y-m-d'],
+            'status_investigasi' => ['nullable', 'string', 'max:100'],
+            'nama_resp' => ['nullable', 'string', 'max:255'],
+            'hub_resp' => ['nullable', 'string', 'max:100'],
+            'metode' => ['nullable', 'string', 'max:100'],
+            'penyebab' => ['nullable', 'string', 'max:100'],
+            'kesimpulan' => ['nullable', 'string', 'max:100'],
+            'rencana_lanjut' => ['nullable', 'date_format:Y-m-d'],
+            'rtl' => ['nullable', 'string', 'max:2000'],
+            'kunjungan_ke' => ['nullable', 'integer', 'min:1'],
+            'mangkir' => ['nullable', 'string', 'max:50'],
+            'keadaan_umum' => ['nullable', 'string', 'max:50'],
+            'keterangan' => ['nullable', 'string', 'max:2000'],
+            'jadwal' => ['nullable', 'string', 'max:50'],
+            'lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'long' => ['nullable', 'numeric', 'between:-180,180'],
+        ]);
+    }
+
+    private function canAccessWilker(Request $request): bool
+    {
+        return (bool) MobileAccessScope::accessMatrix($request->user())['can_access_wilker'];
+    }
+
+    private function requestedScope(Request $request): string
+    {
+        return $request->input('scope') === 'faskes' ? 'faskes' : 'wilker';
+    }
+
+    private function scopeAllowed(Request $request, string $scope): bool
+    {
+        $access = MobileAccessScope::accessMatrix($request->user());
+
+        return $scope === 'faskes'
+            ? (bool) ($access['can_access_faskes'] ?? false)
+            : (bool) ($access['can_access_wilker'] ?? false);
+    }
+
+    /**
+     * Filter nama faskes/wilayah sesuai peran user. Admin mendapat array
+     * kosong (tanpa filter); null berarti user tidak punya cakupan data.
+     *
+     * @return array<string, string>|null
+     */
+    private function semarVisitScopeFilters(User $user, string $scope): ?array
+    {
+        $roles = collect(MobileAccessScope::roles($user));
+
+        if ($roles->contains('admin')) {
+            return [];
+        }
+
+        if ($scope === 'faskes') {
+            $faskesId = $user->faskes_id ?? $user->puskesmas?->faskes_id;
+            $name = $faskesId ? Faskes::query()->whereKey($faskesId)->value('name') : null;
+
+            return filled($name) ? ['faskes' => (string) $name] : null;
+        }
+
+        if ($roles->contains('puskesmas') && $user->puskesmas_id) {
+            $name = Puskesmas::query()->whereKey($user->puskesmas_id)->value('name');
+
+            return filled($name) ? ['puskesmas' => (string) $name] : null;
+        }
+
+        if ($roles->contains('kecamatan') && $user->kecamatan_id) {
+            $name = Kecamatan::query()->whereKey($user->kecamatan_id)->value('name');
+
+            return filled($name) ? ['kecamatan' => (string) $name] : null;
+        }
+
+        if ($roles->contains('kelurahan') && $user->kelurahan_id) {
+            $name = Kelurahan::query()->whereKey($user->kelurahan_id)->value('name');
+
+            return filled($name) ? ['kelurahan' => (string) $name] : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $record
+     */
+    private function recordInScope(User $user, string $scope, array $record): bool
+    {
+        $filters = $this->semarVisitScopeFilters($user, $scope);
+
+        if ($filters === null) {
+            return false;
+        }
+
+        if ($filters === []) {
+            return true;
+        }
+
+        $fieldMap = [
+            'faskes' => 'faskes',
+            'puskesmas' => 'puskesmas',
+            'kecamatan' => 'kecamatan',
+            'kelurahan' => 'village',
+        ];
+
+        foreach ($filters as $key => $value) {
+            $actual = (string) ($record[$fieldMap[$key] ?? $key] ?? '');
+            if (mb_strtolower(trim($actual)) !== mb_strtolower(trim($value))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function show(Request $request, Pasien $pasien): JsonResponse

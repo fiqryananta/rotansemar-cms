@@ -1,25 +1,15 @@
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full" @class(['dark' => ($appearance ?? 'system') == 'dark'])>
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full">
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
 
-        <script>
-            (function () {
-                const appearance = '{{ $appearance ?? "system" }}';
-                if (appearance === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-                    document.documentElement.classList.add('dark');
-                }
-            })();
-        </script>
-
+        {{-- Tema sengaja selalu terang supaya latar halaman tetap putih,
+             termasuk saat OS dalam mode gelap. --}}
         <style>
             html {
-                background-color: oklch(1 0 0);
-            }
-
-            html.dark {
-                background-color: oklch(0.145 0 0);
+                background-color: #ffffff;
+                color-scheme: light;
             }
         </style>
 
@@ -42,13 +32,9 @@
         </style>
     </head>
     <body class="min-h-screen antialiased">
-        <div class="relative min-h-screen w-full overflow-hidden bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50">
-            <div class="pointer-events-none absolute inset-0 overflow-hidden">
-                <div class="absolute -top-40 -right-40 h-80 w-80 rounded-full bg-blue-300 opacity-20 blur-3xl"></div>
-                <div class="absolute -bottom-40 -left-40 h-80 w-80 rounded-full bg-fuchsia-300 opacity-20 blur-3xl"></div>
-                <div class="absolute top-1/2 left-1/2 h-80 w-80 rounded-full bg-cyan-300 opacity-20 blur-3xl"></div>
-            </div>
+        @include('layouts.partials.loading-bar')
 
+        <div class="relative min-h-screen w-full overflow-hidden bg-white">
             @yield('background')
 
             <div class="relative z-10 flex min-h-screen items-center justify-center px-4 py-10 sm:px-6 lg:px-8">

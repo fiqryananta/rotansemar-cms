@@ -19,7 +19,7 @@
             <div class="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
                 <h2 class="mb-4 text-lg font-semibold text-gray-800">Pilih Rentang Tanggal</h2>
 
-                <form id="laporan-form" method="GET" action="{{ route('laporan.export') }}" class="space-y-6">
+                <form id="laporan-form" method="GET" action="{{ route('laporan.export') }}" class="space-y-6" data-no-loading>
                     <div class="grid gap-6 md:grid-cols-2">
                         <div>
                             <label for="dari" class="block text-sm font-medium text-gray-700">Tanggal Mulai</label>

@@ -92,11 +92,11 @@
 
     /*
      * Palet seri grafik, sengaja hex dan bukan token tema (--chart-1 s/d --chart-5)
-     * meski hue-nya sengaja disamakan dengan token tersebut (cyan, emerald, amber,
+     * meski hue-nya sengaja disamakan dengan token tersebut (marun, emerald, amber,
      * lime, merah). Alasannya token tema bernilai oklch(), sedangkan parser warna
      * Chart.js hanya paham hex/rgb/hsl sehingga seri jadi tidak terwarnai.
      */
-    var COLORS = ['#0891b2', '#10b981', '#f59e0b', '#84cc16', '#ef4444', '#6366f1', '#8b5cf6', '#ec4899', '#0ea5e9', '#14b8a6'];
+    var COLORS = ['#7f2b23', '#10b981', '#f59e0b', '#84cc16', '#ef4444', '#6366f1', '#8b5cf6', '#ec4899', '#0ea5e9', '#14b8a6'];
 
     function colorAt(index) {
         return COLORS[index % COLORS.length];
