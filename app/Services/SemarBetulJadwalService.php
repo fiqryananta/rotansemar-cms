@@ -61,8 +61,7 @@ class SemarBetulJadwalService
     {
         $payload = $this->request('/kunjungan_bridge/jadwal_realisasi', $data);
 
-        return is_array($payload['data'] ?? null) ? $payload['data'] : [];
-    }
+        return is_array($payload['data'] ?? null) ? $payload['data'] : [];    }
 
     /**
      * @param  array<string, mixed>  $data

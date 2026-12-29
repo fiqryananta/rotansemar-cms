@@ -46,6 +46,8 @@ class SemarJadwalController extends Controller
         $validated = $request->validate([
             'status' => ['nullable', Rule::in(array_merge(['semua'], self::STATUSES))],
             'search' => ['nullable', 'string', 'max:100'],
+            'dari' => ['nullable', 'date_format:Y-m-d'],
+            'sampai' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:dari'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'in:10,20,25,50'],
         ]);
@@ -75,6 +77,8 @@ class SemarJadwalController extends Controller
             $result = $semarBetul->daftar([
                 'status' => $status,
                 'search' => $validated['search'] ?? '',
+                'dari' => $validated['dari'] ?? null,
+                'sampai' => $validated['sampai'] ?? null,
                 'faskes' => $faskesName,
                 'page' => $validated['page'] ?? 1,
                 'per_page' => $perPage,
@@ -164,6 +168,7 @@ class SemarJadwalController extends Controller
             'status' => ['required', Rule::in(self::REALISASI_STATUSES)],
             'catatan' => ['nullable', 'string', 'max:2000'],
             'realisasi' => ['nullable', 'date_format:Y-m-d'],
+            'rencana' => ['nullable', 'required_if:status,terrealisasi', 'date_format:Y-m-d'],
         ]);
 
         try {

@@ -36,6 +36,20 @@ class SemarBetulKunjunganService
     }
 
     /**
+     * @param  array<string, mixed>  $filters
+     * @return array{data: array<int, array<string, mixed>>, meta: array<string, mixed>}
+     */
+    public function pasienKandidat(array $filters): array
+    {
+        $payload = $this->request('/kunjungan_bridge/pasien_kandidat', $filters);
+
+        return [
+            'data' => is_array($payload['data'] ?? null) ? $payload['data'] : [],
+            'meta' => is_array($payload['meta'] ?? null) ? $payload['meta'] : [],
+        ];
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     public function detail(string $jenis, int $id): ?array

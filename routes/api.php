@@ -37,6 +37,7 @@ Route::prefix('mobile/v1')->group(function (): void {
 
         Route::get('/wilker/patients', [WilkerController::class, 'patients']);
         Route::get('/wilker/semar-patients', [WilkerController::class, 'semarPatients']);
+        Route::get('/wilker/semar-visit-candidates', [WilkerController::class, 'semarVisitCandidates']);
         Route::get('/wilker/patients/{pasien}', [WilkerController::class, 'show']);
 
         // Bridging hasil kunjungan Semar Betul (4 jenis).

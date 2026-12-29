@@ -154,6 +154,7 @@ class SemarJadwalApiTest extends TestCase
             ->postJson('/api/mobile/v1/faskes/semar-jadwal/3/realisasi', [
                 'status' => 'terrealisasi',
                 'catatan' => 'Obat diambil langsung.',
+                'rencana' => '2026-03-01',
             ])
             ->assertOk()
             ->assertJsonPath('success', true);
@@ -193,6 +194,78 @@ class SemarJadwalApiTest extends TestCase
             ->assertStatus(201)
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.status', 'terjadwal');
+    }
+
+    public function test_list_forwards_date_filters(): void
+    {
+        [$user] = $this->makeFaskesUser();
+
+        Http::fake(function (ClientRequest $request) {
+            $data = $request->data();
+            $this->assertSame('2026-01-01', $data['dari'] ?? null);
+            $this->assertSame('2026-01-31', $data['sampai'] ?? null);
+
+            return Http::response([
+                'status' => true,
+                'info' => 'ok',
+                'data' => [],
+                'meta' => ['status' => 'semua', 'total' => 0, 'page' => 1, 'per_page' => 20, 'total_pages' => 0],
+            ]);
+        });
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/mobile/v1/faskes/semar-jadwal?dari=2026-01-01&sampai=2026-01-31')
+            ->assertOk();
+    }
+
+    public function test_realisasi_requires_rencana_for_terrealisasi(): void
+    {
+        [$user] = $this->makeFaskesUser();
+
+        Http::fake([
+            '*/kunjungan_bridge/jadwal_detail' => Http::response([
+                'status' => true,
+                'info' => 'ok',
+                'data' => ['id' => 3, 'faskes' => 'Faskes Tes', 'pengambilan_ke' => 2],
+            ]),
+        ]);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/mobile/v1/faskes/semar-jadwal/3/realisasi', [
+                'status' => 'terrealisasi',
+            ])
+            ->assertStatus(422);
+    }
+
+    public function test_realisasi_forwards_rencana_for_terrealisasi(): void
+    {
+        [$user] = $this->makeFaskesUser();
+
+        Http::fake(function (ClientRequest $request) {
+            if (str_ends_with($request->url(), '/kunjungan_bridge/jadwal_realisasi')) {
+                $this->assertSame('2026-03-01', $request->data()['rencana'] ?? null);
+
+                return Http::response([
+                    'status' => true,
+                    'info' => 'ok',
+                    'data' => ['id' => 3, 'status' => 'terrealisasi', 'next_pengambilan_ke' => 3],
+                ]);
+            }
+
+            return Http::response([
+                'status' => true,
+                'info' => 'ok',
+                'data' => ['id' => 3, 'faskes' => 'Faskes Tes', 'pengambilan_ke' => 2],
+            ]);
+        });
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/mobile/v1/faskes/semar-jadwal/3/realisasi', [
+                'status' => 'terrealisasi',
+                'rencana' => '2026-03-01',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
     }
 
     private function makeFaskesUser(): array

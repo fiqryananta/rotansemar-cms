@@ -264,6 +264,64 @@ class SemarVisitApiTest extends TestCase
             ->assertJsonPath('success', true);
     }
 
+    public function test_candidates_forward_jenis_search_and_scope(): void
+    {
+        [$user] = $this->makeWilkerUser();
+
+        Http::fake(function (ClientRequest $request) {
+            if (str_ends_with($request->url(), '/kunjungan_bridge/pasien_kandidat')) {
+                $data = $request->data();
+                $this->assertSame('kasus', $data['jenis'] ?? null);
+                $this->assertSame('Budi', $data['search'] ?? null);
+                $this->assertSame('Puskesmas Tes', $data['puskesmas'] ?? null);
+
+                return Http::response([
+                    'status' => true,
+                    'info' => 'ok',
+                    'data' => [
+                        [
+                            'pasien' => '58497',
+                            'name' => 'Budi Santoso',
+                            'nik' => "'3501010101010002",
+                            'age' => '45',
+                            'gender' => 'l',
+                            'faskes' => 'Faskes Tes',
+                            'puskesmas' => 'Puskesmas Tes',
+                            'kelurahan' => 'Kelurahan Tes',
+                            'kecamatan' => 'Kecamatan Tes',
+                            'address' => 'Jl. Tes',
+                            'rencana' => null,
+                            'pengambilan_ke' => null,
+                        ],
+                    ],
+                    'meta' => ['total' => 1, 'page' => 1, 'per_page' => 20, 'total_pages' => 1],
+                ]);
+            }
+
+            return Http::response(['status' => false, 'info' => 'tidak dipakai'], 500);
+        });
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/mobile/v1/wilker/semar-visit-candidates?jenis=kasus&search=Budi')
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.semar_pasien_code', '58497')
+            ->assertJsonPath('data.0.nik', '3501010101010002')
+            ->assertJsonPath('data.0.nik_complete', true)
+            ->assertJsonPath('data.0.has_ikas', false)
+            ->assertJsonPath('meta.total', 1);
+    }
+
+    public function test_candidates_reject_unknown_jenis(): void
+    {
+        [$user] = $this->makeWilkerUser();
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/mobile/v1/wilker/semar-visit-candidates?jenis=rumah')
+            ->assertStatus(422);
+    }
+
     public function test_requires_wilker_access(): void
     {
         $user = User::factory()->create();

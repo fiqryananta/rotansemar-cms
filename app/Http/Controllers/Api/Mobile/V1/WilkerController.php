@@ -183,6 +183,91 @@ class WilkerController extends Controller
         return response()->json(ApiResponse::paginated('Daftar pasien Semar Betul.', $paginator));
     }
 
+    public function semarVisitCandidates(Request $request, SemarBetulKunjunganService $semarBetul): JsonResponse
+    {
+        if (!$this->canAccessWilker($request)) {
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain WILKER.', [], 403), 403);
+        }
+
+        $validated = $request->validate([
+            'jenis' => ['required', Rule::in(['kasus', 'mangkir', 'putus_obat'])],
+            'search' => ['nullable', 'string', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'in:10,20,25,50'],
+        ]);
+
+        $perPage = in_array((int) ($validated['per_page'] ?? 20), [10, 20, 25, 50], true)
+            ? (int) ($validated['per_page'] ?? 20)
+            : 20;
+
+        $scopeFilters = $this->semarVisitScopeFilters($request->user(), 'wilker');
+
+        if ($scopeFilters === null) {
+            return response()->json(ApiResponse::success(
+                'Daftar pasien kandidat kunjungan.',
+                [],
+                [
+                    'current_page' => 1,
+                    'last_page' => 1,
+                    'per_page' => $perPage,
+                    'total' => 0,
+                    'jenis' => $validated['jenis'],
+                ],
+            ));
+        }
+
+        try {
+            $result = $semarBetul->pasienKandidat(array_merge($scopeFilters, [
+                'jenis' => $validated['jenis'],
+                'search' => $validated['search'] ?? '',
+                'page' => $validated['page'] ?? 1,
+                'per_page' => $perPage,
+            ]));
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
+        }
+
+        $meta = $result['meta'];
+        $tahun = (int) now()->year;
+
+        $items = array_map(function (array $row) use ($tahun) {
+            $nik = preg_replace('/[^0-9*]/', '', trim((string) ($row['nik'] ?? ''))) ?? '';
+
+            return [
+                'semar_pasien_code' => (string) ($row['pasien'] ?? ''),
+                'name' => (string) ($row['name'] ?? '-'),
+                'nik' => $nik,
+                'nik_complete' => preg_match('/^\d{16}$/', $nik) === 1,
+                'has_ikas' => false,
+                'tahun' => $tahun,
+                'age' => $row['age'] ?? null,
+                'gender' => $row['gender'] ?? null,
+                'puskesmas' => $row['puskesmas'] ?? null,
+                'faskes' => $row['faskes'] ?? null,
+                'kecamatan' => $row['kecamatan'] ?? null,
+                'kelurahan' => $row['kelurahan'] ?? null,
+                'address' => $row['address'] ?? null,
+                'tgl_kunjungan' => $row['rencana'] ?? ($row['date_start'] ?? null),
+                'rencana' => $row['rencana'] ?? null,
+                'pengambilan_ke' => $row['pengambilan_ke'] ?? null,
+            ];
+        }, $result['data']);
+
+        return response()->json(ApiResponse::success(
+            'Daftar pasien kandidat kunjungan.',
+            $items,
+            [
+                'current_page' => (int) ($meta['page'] ?? 1),
+                'last_page' => (int) ($meta['total_pages'] ?? 1),
+                'per_page' => (int) ($meta['per_page'] ?? $perPage),
+                'total' => (int) ($meta['total'] ?? 0),
+                'from' => $meta['from'] ?? null,
+                'to' => $meta['to'] ?? null,
+                'jenis' => $validated['jenis'],
+            ],
+        ));
+    }
+
     /**
      * Daftar hasil kunjungan Semar Betul per jenis
      * (kasus, rumah, mangkir, putus_obat) dengan pencarian nama/NIK.
