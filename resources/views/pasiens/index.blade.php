@@ -125,7 +125,7 @@
                                                 @elseif ($canCreate)
                                                     <a
                                                         href="{{ route('pasiens.semar.input', ['semarCode' => $row['semar']['semar_pasien_code'], 'tahun' => $row['tahun']]) }}"
-                                                        class="inline-flex h-9 items-center gap-2 rounded-md bg-cyan-600 px-3 text-sm font-medium text-white transition hover:bg-cyan-700"
+                                                        class="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-md bg-cyan-600 px-3 text-center text-sm font-medium text-white transition hover:bg-cyan-700"
                                                     >
                                                         <i class="ti ti-clipboard-plus" style="font-size:1rem;" aria-hidden="true"></i>
                                                         Input Kebutuhan

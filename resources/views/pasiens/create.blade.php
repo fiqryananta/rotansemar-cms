@@ -22,8 +22,7 @@
                 <div class="mb-6 rounded-lg border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-900">
                     <p class="font-semibold">Data pasien dari Semar Betul ({{ $semarYear }})</p>
                     <p class="mt-1">
-                        Isian di bawah sudah diisi dari data <span class="font-medium">{{ $semarSource['name'] ?? '-' }}</span>.
-                        Lengkapi kolom yang kosong (terutama tanggal lahir) dan isi tab <span class="font-medium">Kebutuhan</span> sebelum menyimpan.
+                        Data <span class="font-medium">{{ $semarSource['name'] ?? '-' }}</span> diambil dari Semar Betul.
                     </p>
                 </div>
             @endif

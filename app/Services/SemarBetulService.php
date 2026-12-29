@@ -6,6 +6,7 @@ use App\Services\Concerns\BuildsSemarBetulRequest;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use RuntimeException;
+use Throwable;
 
 /**
  * Klien Bridging API Kunjungan Pasien Semar Betul.
@@ -18,6 +19,10 @@ class SemarBetulService
 {
     use BuildsSemarBetulRequest;
 
+    private const CACHE_PREFIX = 'semar-betul:kunjungan:v6:';
+
+    private const PER_PAGE = 100;
+
     /**
      * Daftar pasien unik dari kunjungan tahun tertentu.
      *
@@ -26,21 +31,28 @@ class SemarBetulService
     public function patients(int $tahun): Collection
     {
         $ttl = max(60, (int) config('services.semar_betul.cache_ttl', 600));
+        $maxPages = max(1, (int) config('services.semar_betul.max_pages', 50));
 
-        // Simpan sebagai array agar aman untuk semua cache driver. Nilai lama
-        // (atau cache dari versi sebelumnya) bisa berupa array/Collection,
-        // jadi hasil cache selalu dinormalisasi menjadi Collection.
-        $cached = Cache::remember(
-            "semar-betul:kunjungan:v5:{$tahun}",
-            now()->addSeconds($ttl),
-            fn () => $this->fetchPatients($tahun)->all(),
-        );
-
-        if ($cached instanceof Collection) {
-            return $cached->values();
+        $meta = $this->cachedMeta($tahun);
+        if ($meta === null) {
+            return $this->loadYear($tahun, $ttl, $maxPages);
         }
 
-        return collect(is_array($cached) ? $cached : [])->values();
+        $totalPages = min(max(1, (int) ($meta['total_pages'] ?? 1)), $maxPages);
+        $patients = [];
+
+        for ($page = 1; $page <= $totalPages; $page++) {
+            $rows = Cache::get($this->pageCacheKey($tahun, $page));
+
+            // Cache sebagian hilang (mis. sebagian kunci ter-evict): tarik ulang.
+            if (! is_array($rows)) {
+                return $this->loadYear($tahun, $ttl, $maxPages);
+            }
+
+            $patients = $this->mergeRows($patients, $rows);
+        }
+
+        return collect($patients)->values();
     }
 
     /**
@@ -57,19 +69,25 @@ class SemarBetulService
     }
 
     /**
+     * Tarik seluruh halaman tahun dari API, simpan tiap halaman sebagai satu
+     * kunci cache, dan kembalikan gabungan pasiennya.
+     *
      * @return Collection<int, array<string, mixed>>
      */
-    private function fetchPatients(int $tahun): Collection
+    private function loadYear(int $tahun, int $ttl, int $maxPages): Collection
     {
-        $maxPages = max(1, (int) config('services.semar_betul.max_pages', 50));
+        $this->forgetYear($tahun, $maxPages);
+
         $patients = [];
         $page = 1;
+        $lastPage = 1;
 
         do {
             $payload = $this->fetchPage($tahun, $page);
             $meta = is_array($payload['meta'] ?? null) ? $payload['meta'] : [];
             $totalPages = max(1, (int) ($meta['total_pages'] ?? 1));
 
+            $rows = [];
             foreach (($payload['data'] ?? []) as $row) {
                 if (! is_array($row)) {
                     continue;
@@ -80,27 +98,102 @@ class SemarBetulService
                     continue;
                 }
 
-                $key = $normalized['semar_pasien_code']
-                    ?? $normalized['nik']
-                    ?? $normalized['name'];
-
-                if (! isset($patients[$key])) {
-                    $patients[$key] = $normalized;
-
-                    continue;
-                }
-
-                $patients[$key]['visit_count']++;
-                if (($normalized['tgl_kunjungan'] ?? '') > ($patients[$key]['tgl_kunjungan'] ?? '')) {
-                    $patients[$key]['tgl_kunjungan'] = $normalized['tgl_kunjungan'];
-                }
+                $rows[] = $normalized;
             }
 
+            // Satu halaman per kunci supaya tiap insert ke tabel cache kecil.
+            $this->putCache($this->pageCacheKey($tahun, $page), $rows, $ttl);
+            $patients = $this->mergeRows($patients, $rows);
+
             $hasNext = (bool) ($meta['has_next'] ?? ($page < $totalPages));
+            $lastPage = $page;
             $page++;
         } while ($hasNext && $page <= $totalPages && $page <= $maxPages);
 
+        $this->putCache($this->metaCacheKey($tahun), [
+            'total_pages' => $lastPage,
+            'fetched_at' => now()->toDateTimeString(),
+        ], $ttl);
+
         return collect($patients)->values();
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function cachedMeta(int $tahun): ?array
+    {
+        $meta = Cache::get($this->metaCacheKey($tahun));
+
+        return is_array($meta) ? $meta : null;
+    }
+
+    private function forgetYear(int $tahun, int $maxPages): void
+    {
+        try {
+            Cache::forget($this->metaCacheKey($tahun));
+
+            for ($page = 1; $page <= $maxPages; $page++) {
+                Cache::forget($this->pageCacheKey($tahun, $page));
+            }
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $patients
+     * @param  array<int, array<string, mixed>>  $rows
+     * @return array<string, array<string, mixed>>
+     */
+    private function mergeRows(array $patients, array $rows): array
+    {
+        foreach ($rows as $normalized) {
+            if (! is_array($normalized)) {
+                continue;
+            }
+
+            $key = $normalized['semar_pasien_code']
+                ?? $normalized['nik']
+                ?? $normalized['name'];
+
+            if (! isset($patients[$key])) {
+                $patients[$key] = $normalized;
+
+                continue;
+            }
+
+            $patients[$key]['visit_count']++;
+            if (($normalized['tgl_kunjungan'] ?? '') > ($patients[$key]['tgl_kunjungan'] ?? '')) {
+                $patients[$key]['tgl_kunjungan'] = $normalized['tgl_kunjungan'];
+            }
+        }
+
+        return $patients;
+    }
+
+    private function metaCacheKey(int $tahun): string
+    {
+        return self::CACHE_PREFIX."meta:{$tahun}";
+    }
+
+    private function pageCacheKey(int $tahun, int $page): string
+    {
+        return self::CACHE_PREFIX."page:{$tahun}:{$page}";
+    }
+
+    /**
+     * Tulis ke cache tanpa menggagalkan request kalau backend cache menolak
+     * (mis. max_allowed_packet). Data tetap dikembalikan ke pemanggil; hanya
+     * kecepatan cache yang hilang.
+     */
+    private function putCache(string $key, mixed $value, int $ttl): void
+    {
+        try {
+            Cache::put($key, $value, now()->addSeconds($ttl));
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     /**
@@ -114,7 +207,7 @@ class SemarBetulService
             ->post(rtrim((string) $config['base_url'], '/').'/kunjungan', [
                 'tahun' => $tahun,
                 'page' => $page,
-                'per_page' => 100,
+                'per_page' => self::PER_PAGE,
             ]);
 
         if (! $response->successful()) {

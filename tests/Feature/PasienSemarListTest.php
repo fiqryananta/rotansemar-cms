@@ -137,7 +137,7 @@ class PasienSemarListTest extends TestCase
             ->assertSee('CM-0001')
             ->assertSee('CM-0002')
             ->assertSee('CM-0003')
-            ->assertSee('Belum di Rotan Semar')
+            ->assertSee('Belum Lengkap')
             ->assertSee('NIK tidak lengkap di Semar Betul')
             ->assertSee(route('pasiens.semar.input', ['semarCode' => '58497', 'tahun' => 2026]), false)
             ->assertSee(route('pasiens.semar.input', ['semarCode' => '58498', 'tahun' => 2026]), false);

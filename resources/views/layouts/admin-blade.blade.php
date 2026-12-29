@@ -515,7 +515,7 @@
                                     aria-controls="admin-sidebar"
                                     aria-expanded="false"
                                     aria-label="Buka menu navigasi"
-                                    class="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-sky-200/70 bg-white/85 px-3 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-sky-50 hover:text-sky-700"
+                                    class="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-sky-200/70 bg-white/85 px-3 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-sky-50 hover:text-sky-700"
                                 >
                                     <i class="ti ti-menu-2" style="font-size:1rem;" aria-hidden="true"></i>
                                 </button>
