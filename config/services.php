@@ -40,6 +40,8 @@ return [
         'username' => env('SEMAR_BETUL_USERNAME'),
         'password' => env('SEMAR_BETUL_PASSWORD'),
         'timeout' => (int) env('SEMAR_BETUL_TIMEOUT', 30),
+        'connect_timeout' => (int) env('SEMAR_BETUL_CONNECT_TIMEOUT', 5),
+        'concurrency' => (int) env('SEMAR_BETUL_CONCURRENCY', 6),
         'cache_ttl' => (int) env('SEMAR_BETUL_CACHE_TTL', 600),
         'max_pages' => (int) env('SEMAR_BETUL_MAX_PAGES', 50),
     ],

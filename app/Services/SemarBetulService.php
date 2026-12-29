@@ -3,56 +3,178 @@
 namespace App\Services;
 
 use App\Services\Concerns\BuildsSemarBetulRequest;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Throwable;
 
 /**
- * Klien Bridging API Kunjungan Pasien Semar Betul.
+ * Klien Bridging API Pasien Semar Betul (real-time per halaman).
  *
- * Endpoint hanya mendukung filter tahun + pagination (tanpa parameter search),
- * jadi seluruh halaman tahun tersebut ditarik sekali lalu di-cache. Pencarian
- * nama/NIK dilakukan di memori oleh pemanggil (lihat WilkerController).
+ * Semua pencarian, filter wilayah, pengurutan, dan pagination dilakukan di
+ * API Semar Betul (/kunjungan/pasien), sehingga Rotan Semar tidak perlu
+ * menarik seluruh data satu tahun.
  */
 class SemarBetulService
 {
     use BuildsSemarBetulRequest;
 
-    private const CACHE_PREFIX = 'semar-betul:kunjungan:v6:';
+    private const MAX_PER_PAGE = 100;
 
-    private const PER_PAGE = 100;
+    private const NIK_CHUNK_SIZE = 1000;
 
     /**
-     * Daftar pasien unik dari kunjungan tahun tertentu.
+     * Satu halaman daftar pasien unik Semar Betul.
      *
-     * @return Collection<int, array<string, mixed>>
+     * @param  array<string, mixed>  $filters  search, name, faskes, puskesmas, kecamatan, kelurahan, pasien, nik
+     * @return array{data: Collection<int, array<string, mixed>>, total: int, page: int, per_page: int, total_pages: int, has_next: bool}
      */
-    public function patients(int $tahun): Collection
+    public function paginate(int $tahun, array $filters = [], int $page = 1, int $perPage = 10): array
     {
-        $ttl = max(60, (int) config('services.semar_betul.cache_ttl', 600));
-        $maxPages = max(1, (int) config('services.semar_betul.max_pages', 50));
+        $perPage = max(1, min(self::MAX_PER_PAGE, $perPage));
+        $page = max(1, $page);
 
-        $meta = $this->cachedMeta($tahun);
-        if ($meta === null) {
-            return $this->loadYear($tahun, $ttl, $maxPages);
+        $payload = $this->request(
+            '/kunjungan/pasien',
+            $this->buildBody($tahun, $filters, $page, $perPage),
+        );
+
+        $meta = is_array($payload['meta'] ?? null) ? $payload['meta'] : [];
+
+        $rows = collect($payload['data'] ?? [])
+            ->filter(fn ($row) => is_array($row))
+            ->map(fn (array $row) => $this->normalize($row))
+            ->filter()
+            ->values();
+
+        $total = (int) ($meta['total'] ?? $rows->count());
+        $totalPages = (int) ($meta['total_pages'] ?? ($total > 0 ? (int) ceil($total / $perPage) : 0));
+
+        return [
+            'data' => $rows,
+            'total' => $total,
+            'page' => (int) ($meta['page'] ?? $page),
+            'per_page' => (int) ($meta['per_page'] ?? $perPage),
+            'total_pages' => $totalPages,
+            'has_next' => (bool) ($meta['has_next'] ?? ($page < $totalPages)),
+        ];
+    }
+
+    /**
+     * Ambil pasien pada rentang indeks [start, end) dari daftar Semar Betul
+     * (urut nama). Dipakai untuk menggabungkan pasien lokal pada halaman yang
+     * sedang dibuka tanpa harus mengambil seluruh daftar.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{data: Collection<int, array<string, mixed>>, total: int}
+     */
+    public function range(int $tahun, array $filters, int $start, int $end): array
+    {
+        $start = max(0, $start);
+        $end = max($start, $end);
+
+        if ($end === $start) {
+            return ['data' => collect(), 'total' => 0];
         }
 
-        $totalPages = min(max(1, (int) ($meta['total_pages'] ?? 1)), $maxPages);
-        $patients = [];
+        $perPage = max(1, min(self::MAX_PER_PAGE, $end - $start));
+        $firstPage = intdiv($start, $perPage) + 1;
+        $lastPage = intdiv($end - 1, $perPage) + 1;
 
-        for ($page = 1; $page <= $totalPages; $page++) {
-            $rows = Cache::get($this->pageCacheKey($tahun, $page));
+        $bodies = [];
+        for ($page = $firstPage; $page <= $lastPage; $page++) {
+            $bodies[$page] = $this->buildBody($tahun, $filters, $page, $perPage);
+        }
 
-            // Cache sebagian hilang (mis. sebagian kunci ter-evict): tarik ulang.
-            if (! is_array($rows)) {
-                return $this->loadYear($tahun, $ttl, $maxPages);
+        $payloads = $this->postPool($bodies, '/kunjungan/pasien');
+        ksort($payloads);
+
+        $rows = [];
+        $total = 0;
+
+        foreach ($payloads as $page => $payload) {
+            $meta = is_array($payload['meta'] ?? null) ? $payload['meta'] : [];
+
+            if ($page === $firstPage) {
+                $total = (int) ($meta['total'] ?? 0);
             }
 
-            $patients = $this->mergeRows($patients, $rows);
+            foreach (($payload['data'] ?? []) as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $normalized = $this->normalize($row);
+                if ($normalized !== null) {
+                    $rows[] = $normalized;
+                }
+            }
         }
 
-        return collect($patients)->values();
+        $skip = $start - ($firstPage - 1) * $perPage;
+        $slice = array_slice($rows, $skip, $end - $start);
+
+        return ['data' => collect($slice)->values(), 'total' => $total];
+    }
+
+    /**
+     * Cek NIK pasien lokal terhadap daftar pasien Semar Betul (filter sama
+     * dengan daftar pasien). Hasil dipetakan per NIK.
+     *
+     * @param  array<int, string>  $niks
+     * @param  array<string, mixed>  $filters
+     * @return Collection<string, array<string, mixed>>
+     */
+    public function matchNiks(int $tahun, array $niks, array $filters = []): Collection
+    {
+        $clean = [];
+        foreach ($niks as $nik) {
+            $value = trim((string) $nik);
+            if ($value === '') {
+                continue;
+            }
+            $clean[$value] = $value;
+        }
+
+        if ($clean === []) {
+            return collect();
+        }
+
+        $bodies = [];
+        foreach (array_chunk(array_values($clean), self::NIK_CHUNK_SIZE) as $index => $chunk) {
+            $body = $this->buildBody($tahun, $filters, 1, 1);
+            unset($body['page'], $body['per_page']);
+            $body['niks'] = $chunk;
+            $bodies[$index] = $body;
+        }
+
+        $payloads = $this->postPool($bodies, '/kunjungan/pasien_match');
+
+        $matched = [];
+        foreach ($payloads as $payload) {
+            foreach (($payload['data'] ?? []) as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $nik = preg_replace('/[^0-9*]/', '', trim((string) ($row['nik'] ?? ''))) ?? '';
+                if ($nik === '') {
+                    continue;
+                }
+
+                $matched[$nik] = [
+                    'semar_pasien_code' => trim((string) ($row['pasien'] ?? '')) ?: null,
+                    'no_cm' => trim((string) ($row['no_cm'] ?? '')) ?: null,
+                    'tb_03' => trim((string) ($row['tb_03'] ?? '')) ?: null,
+                    'name' => trim((string) ($row['name'] ?? '')),
+                    'nik' => $nik,
+                ];
+            }
+        }
+
+        return collect($matched);
     }
 
     /**
@@ -60,156 +182,99 @@ class SemarBetulService
      */
     public function findPatient(int $tahun, string $pasienCode): ?array
     {
-        $patient = $this->patients($tahun)->first(
-            fn ($pasien) => is_array($pasien)
-                && ($pasien['semar_pasien_code'] ?? null) === $pasienCode,
-        );
+        $code = trim($pasienCode);
 
-        return is_array($patient) ? $patient : null;
-    }
-
-    /**
-     * Tarik seluruh halaman tahun dari API, simpan tiap halaman sebagai satu
-     * kunci cache, dan kembalikan gabungan pasiennya.
-     *
-     * @return Collection<int, array<string, mixed>>
-     */
-    private function loadYear(int $tahun, int $ttl, int $maxPages): Collection
-    {
-        $this->forgetYear($tahun, $maxPages);
-
-        $patients = [];
-        $page = 1;
-        $lastPage = 1;
-
-        do {
-            $payload = $this->fetchPage($tahun, $page);
-            $meta = is_array($payload['meta'] ?? null) ? $payload['meta'] : [];
-            $totalPages = max(1, (int) ($meta['total_pages'] ?? 1));
-
-            $rows = [];
-            foreach (($payload['data'] ?? []) as $row) {
-                if (! is_array($row)) {
-                    continue;
-                }
-
-                $normalized = $this->normalize($row);
-                if ($normalized === null) {
-                    continue;
-                }
-
-                $rows[] = $normalized;
-            }
-
-            // Satu halaman per kunci supaya tiap insert ke tabel cache kecil.
-            $this->putCache($this->pageCacheKey($tahun, $page), $rows, $ttl);
-            $patients = $this->mergeRows($patients, $rows);
-
-            $hasNext = (bool) ($meta['has_next'] ?? ($page < $totalPages));
-            $lastPage = $page;
-            $page++;
-        } while ($hasNext && $page <= $totalPages && $page <= $maxPages);
-
-        $this->putCache($this->metaCacheKey($tahun), [
-            'total_pages' => $lastPage,
-            'fetched_at' => now()->toDateTimeString(),
-        ], $ttl);
-
-        return collect($patients)->values();
-    }
-
-    /**
-     * @return array<string, mixed>|null
-     */
-    private function cachedMeta(int $tahun): ?array
-    {
-        $meta = Cache::get($this->metaCacheKey($tahun));
-
-        return is_array($meta) ? $meta : null;
-    }
-
-    private function forgetYear(int $tahun, int $maxPages): void
-    {
-        try {
-            Cache::forget($this->metaCacheKey($tahun));
-
-            for ($page = 1; $page <= $maxPages; $page++) {
-                Cache::forget($this->pageCacheKey($tahun, $page));
-            }
-        } catch (Throwable $e) {
-            report($e);
+        if ($code === '' || ! ctype_digit($code)) {
+            return null;
         }
+
+        $result = $this->paginate($tahun, ['pasien' => $code], 1, 1);
+
+        return $result['data']->first();
     }
 
     /**
-     * @param  array<string, array<string, mixed>>  $patients
-     * @param  array<int, array<string, mixed>>  $rows
-     * @return array<string, array<string, mixed>>
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
      */
-    private function mergeRows(array $patients, array $rows): array
+    private function buildBody(int $tahun, array $filters, int $page, int $perPage): array
     {
-        foreach ($rows as $normalized) {
-            if (! is_array($normalized)) {
-                continue;
-            }
+        $body = [];
 
-            $key = $normalized['semar_pasien_code']
-                ?? $normalized['nik']
-                ?? $normalized['name'];
-
-            if (! isset($patients[$key])) {
-                $patients[$key] = $normalized;
-
-                continue;
-            }
-
-            $patients[$key]['visit_count']++;
-            if (($normalized['tgl_kunjungan'] ?? '') > ($patients[$key]['tgl_kunjungan'] ?? '')) {
-                $patients[$key]['tgl_kunjungan'] = $normalized['tgl_kunjungan'];
+        foreach ($filters as $key => $value) {
+            if ($value !== null && $value !== '') {
+                $body[$key] = $value;
             }
         }
 
-        return $patients;
-    }
+        $body['tahun'] = $tahun;
+        $body['page'] = $page;
+        $body['per_page'] = $perPage;
 
-    private function metaCacheKey(int $tahun): string
-    {
-        return self::CACHE_PREFIX."meta:{$tahun}";
-    }
-
-    private function pageCacheKey(int $tahun, int $page): string
-    {
-        return self::CACHE_PREFIX."page:{$tahun}:{$page}";
+        return $body;
     }
 
     /**
-     * Tulis ke cache tanpa menggagalkan request kalau backend cache menolak
-     * (mis. max_allowed_packet). Data tetap dikembalikan ke pemanggil; hanya
-     * kecepatan cache yang hilang.
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
      */
-    private function putCache(string $key, mixed $value, int $ttl): void
+    private function request(string $path, array $data): array
     {
-        try {
-            Cache::put($key, $value, now()->addSeconds($ttl));
-        } catch (Throwable $e) {
-            report($e);
+        $config = config('services.semar_betul');
+
+        $response = $this->semarBetulRequest()
+            ->asJson()
+            ->post(rtrim((string) $config['base_url'], '/').$path, $data);
+
+        return $this->validatePayload($response);
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $bodiesByKey
+     * @return array<string|int, array<string, mixed>>
+     */
+    private function postPool(array $bodiesByKey, string $path): array
+    {
+        $config = config('services.semar_betul');
+        $url = rtrim((string) $config['base_url'], '/').$path;
+        $concurrency = max(1, (int) ($config['concurrency'] ?? 6));
+
+        $results = Http::pool(function (Pool $pool) use ($bodiesByKey, $url) {
+            foreach ($bodiesByKey as $key => $body) {
+                $this->configureSemarBetulRequest($pool->as((string) $key))
+                    ->asJson()
+                    ->post($url, $body);
+            }
+        }, $concurrency);
+
+        $payloads = [];
+
+        foreach ($bodiesByKey as $key => $body) {
+            $result = $results[(string) $key] ?? null;
+
+            if ($result instanceof Throwable) {
+                throw new RuntimeException(
+                    'Gagal menghubungi Semar Betul: '.$result->getMessage(),
+                    0,
+                    $result,
+                );
+            }
+
+            if (! $result instanceof Response) {
+                throw new RuntimeException('Respons Semar Betul tidak valid.');
+            }
+
+            $payloads[$key] = $this->validatePayload($result);
         }
+
+        return $payloads;
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function fetchPage(int $tahun, int $page): array
+    private function validatePayload(Response $response): array
     {
-        $config = config('services.semar_betul');
-
-        $response = $this->semarBetulRequest()
-            ->post(rtrim((string) $config['base_url'], '/').'/kunjungan', [
-                'tahun' => $tahun,
-                'page' => $page,
-                'per_page' => self::PER_PAGE,
-            ]);
-
         if (! $response->successful()) {
             throw new RuntimeException('Semar Betul menolak permintaan (HTTP '.$response->status().').');
         }
@@ -238,9 +303,8 @@ class SemarBetulService
         }
 
         $code = trim((string) ($row['pasien'] ?? ''));
-        // API Semar Betul menambahkan kutip di depan NIK (CONCAT(CHAR(39), nik))
-        // agar terbaca sebagai teks. Bersihkan semua karakter selain digit dan
-        // tanda masker supaya penggabungan dengan pasien lokal tetap cocok.
+        // NIK dari Semar Betul bisa diawali kutip (dari query lama) atau
+        // karakter non-digit; sisakan digit dan tanda masker saja.
         $nik = preg_replace('/[^0-9*]/', '', trim((string) ($row['nik'] ?? ''))) ?? '';
 
         return [
@@ -268,7 +332,7 @@ class SemarBetulService
             'kepemilikan_jkn' => $row['kepemilikan_jkn'] ?? null,
             'mendapatkan_bantuan' => $row['mendapatkan_bantuan'] ?? null,
             'tgl_kunjungan' => $row['tgl_kunjungan'] ?? ($row['date_start'] ?? null),
-            'visit_count' => 1,
+            'visit_count' => (int) ($row['visit_count'] ?? 1),
         ];
     }
 }

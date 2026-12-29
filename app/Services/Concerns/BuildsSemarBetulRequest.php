@@ -18,6 +18,15 @@ trait BuildsSemarBetulRequest
 {
     protected function semarBetulRequest(): PendingRequest
     {
+        return $this->configureSemarBetulRequest(Http::createPendingRequest());
+    }
+
+    /**
+     * Terapkan kredensial, timeout, dan opsi TLS ke request yang sudah ada.
+     * Dipakai juga oleh request paralel di dalam Http::pool().
+     */
+    protected function configureSemarBetulRequest(PendingRequest $request): PendingRequest
+    {
         $config = config('services.semar_betul');
         $username = (string) ($config['username'] ?? '');
         $password = (string) ($config['password'] ?? '');
@@ -26,8 +35,10 @@ trait BuildsSemarBetulRequest
             throw new RuntimeException('Kredensial Semar Betul belum dikonfigurasi.');
         }
 
-        $request = Http::withBasicAuth($username, $password)
+        $request = $request
+            ->withBasicAuth($username, $password)
             ->acceptJson()
+            ->connectTimeout((int) ($config['connect_timeout'] ?? 5))
             ->timeout((int) ($config['timeout'] ?? 30));
 
         if (! app()->isProduction()) {

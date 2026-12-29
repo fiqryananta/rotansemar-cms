@@ -43,47 +43,69 @@ class PasienSemarSearchTest extends TestCase
 
     private function fakeSemarPatients(): void
     {
-        Http::fake(function (ClientRequest $request) {
-            if (str_ends_with($request->url(), '/kunjungan')) {
-                $this->assertSame(2026, $request->data()['tahun']);
+        $rows = [
+            [
+                'pasien' => '58497',
+                'tb_03' => '3374-2026-0001',
+                'no_cm' => 'CM-0001',
+                'name' => 'Budi Santoso',
+                'nik' => '3501010101010002',
+                'age' => '45',
+                'gender' => 'L',
+                'puskesmas' => 'Puskesmas Bulu Lor',
+                'faskes' => 'RSUD K.R.M.T Wongsonegoro',
+                'regency' => 'Tugu',
+                'village' => 'Mangkang Kulon',
+                'address' => 'RT 4 RW 4',
+                'pekerjaan' => 'Tidak Bekerja',
+                'nama_kepala_keluarga' => 'SUNARDI',
+                'pekerjaan_kepala_keluarga' => 'Pegawai Swasta',
+                'pola_asuh' => 'Baik',
+                'status_pernikahan_orang_tua' => 'Kawin',
+                'status_hamil' => 'Tidak',
+                'perilaku_merokok' => 'Tidak',
+                'anggota_keluarga_merokok' => 'Ya',
+                'kepemilikan_jkn' => 'Ya',
+                'mendapatkan_bantuan' => 'Tidak',
+            ],
+            [
+                'pasien' => '58498',
+                'no_cm' => 'CM-0002',
+                'name' => 'Budi Hartono',
+                'nik' => '3******123123',
+                'gender' => 'P',
+            ],
+        ];
+
+        Http::fake(function (ClientRequest $request) use ($rows) {
+            if (str_ends_with($request->url(), '/kunjungan/pasien')) {
+                $data = $request->data();
+                $this->assertSame(2026, $data['tahun']);
+
+                $needle = mb_strtolower(trim((string) ($data['search'] ?? '')));
+                $filtered = array_values(array_filter($rows, function ($row) use ($needle) {
+                    $nik = preg_replace('/[^0-9*]/', '', (string) ($row['nik'] ?? '')) ?? '';
+
+                    return str_contains(mb_strtolower((string) $row['name']), $needle)
+                        || str_contains($nik, $needle)
+                        || str_contains(mb_strtolower((string) ($row['no_cm'] ?? '')), $needle)
+                        || str_contains(mb_strtolower((string) ($row['tb_03'] ?? '')), $needle);
+                }));
+
+                usort($filtered, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
 
                 return Http::response([
                     'status' => true,
                     'info' => 'ok',
-                    'data' => [
-                        [
-                            'pasien' => '58497',
-                            'tb_03' => '3374-2026-0001',
-                            'no_cm' => 'CM-0001',
-                            'name' => 'Budi Santoso',
-                            'nik' => "'3501010101010002",
-                            'age' => '45',
-                            'gender' => 'L',
-                            'puskesmas' => 'Puskesmas Bulu Lor',
-                            'faskes' => 'RSUD K.R.M.T Wongsonegoro',
-                            'regency' => 'Tugu',
-                            'village' => 'Mangkang Kulon',
-                            'address' => 'RT 4 RW 4',
-                            'pekerjaan' => 'Tidak Bekerja',
-                            'nama_kepala_keluarga' => 'SUNARDI',
-                            'pekerjaan_kepala_keluarga' => 'Pegawai Swasta',
-                            'pola_asuh' => 'Baik',
-                            'status_pernikahan_orang_tua' => 'Kawin',
-                            'status_hamil' => 'Tidak',
-                            'perilaku_merokok' => 'Tidak',
-                            'anggota_keluarga_merokok' => 'Ya',
-                            'kepemilikan_jkn' => 'Ya',
-                            'mendapatkan_bantuan' => 'Tidak',
-                        ],
-                        [
-                            'pasien' => '58498',
-                            'no_cm' => 'CM-0002',
-                            'name' => 'Budi Hartono',
-                            'nik' => "'3******123123",
-                            'gender' => 'P',
-                        ],
+                    'data' => $filtered,
+                    'meta' => [
+                        'tahun' => 2026,
+                        'total' => count($filtered),
+                        'page' => 1,
+                        'per_page' => 20,
+                        'total_pages' => count($filtered) > 0 ? 1 : 0,
+                        'has_next' => false,
                     ],
-                    'meta' => ['total_pages' => 1, 'has_next' => false],
                 ]);
             }
 

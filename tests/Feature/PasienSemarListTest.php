@@ -54,51 +54,146 @@ class PasienSemarListTest extends TestCase
         return $user;
     }
 
+    private function semarRows(): array
+    {
+        return [
+            [
+                'pasien' => '58497',
+                'tb_03' => '3374-2026-0001',
+                'no_cm' => 'CM-0001',
+                'name' => 'Budi Santoso',
+                'nik' => '3501010101010002',
+                'gender' => 'L',
+                'puskesmas' => 'Puskesmas Bulu Lor',
+                'faskes' => 'RSUD K.R.M.T Wongsonegoro',
+                'regency' => 'Tugu',
+                'village' => 'Banyumanik',
+                'address' => 'Jl. Contoh No. 1',
+                'tgl_kunjungan' => '2026-01-02',
+            ],
+            [
+                'pasien' => '58498',
+                'tb_03' => '3374-2026-0002',
+                'no_cm' => 'CM-0002',
+                'name' => 'Siti Aminah',
+                'nik' => '3501010101010003',
+                'gender' => 'P',
+                'puskesmas' => 'Puskesmas Lain',
+                'regency' => 'Tugu',
+                'village' => 'Banyumanik',
+                'address' => 'Jl. Contoh No. 2',
+                'tgl_kunjungan' => '2026-01-03',
+            ],
+            [
+                'pasien' => '58499',
+                'no_cm' => 'CM-0003',
+                'name' => 'Pasien Masked',
+                'nik' => '3******123123',
+                'gender' => 'P',
+                'puskesmas' => 'Puskesmas Bulu Lor',
+            ],
+        ];
+    }
+
+    private function filterSemarRows(array $rows, array $data): array
+    {
+        $normalizePuskesmas = fn ($value) => preg_replace(
+            '/^puskesmas\s+/',
+            '',
+            mb_strtolower(trim((string) $value))
+        );
+
+        if (! empty($data['search'])) {
+            $needle = mb_strtolower(trim((string) $data['search']));
+            $rows = array_values(array_filter($rows, function ($row) use ($needle) {
+                $nik = preg_replace('/[^0-9*]/', '', (string) ($row['nik'] ?? '')) ?? '';
+
+                return str_contains(mb_strtolower((string) $row['name']), $needle)
+                    || str_contains($nik, $needle)
+                    || str_contains(mb_strtolower((string) ($row['no_cm'] ?? '')), $needle)
+                    || str_contains(mb_strtolower((string) ($row['tb_03'] ?? '')), $needle);
+            }));
+        }
+
+        if (! empty($data['puskesmas'])) {
+            $needle = $normalizePuskesmas($data['puskesmas']);
+            $rows = array_values(array_filter($rows, fn ($row) => $normalizePuskesmas($row['puskesmas'] ?? '') === $needle));
+        }
+
+        if (! empty($data['kecamatan'])) {
+            $needle = mb_strtolower(trim((string) $data['kecamatan']));
+            $rows = array_values(array_filter($rows, fn ($row) => mb_strtolower(trim((string) ($row['regency'] ?? ''))) === $needle));
+        }
+
+        if (! empty($data['kelurahan'])) {
+            $needle = mb_strtolower(trim((string) $data['kelurahan']));
+            $rows = array_values(array_filter($rows, fn ($row) => mb_strtolower(trim((string) ($row['village'] ?? ''))) === $needle));
+        }
+
+        if (! empty($data['faskes'])) {
+            $needle = mb_strtolower(trim((string) $data['faskes']));
+            $rows = array_values(array_filter($rows, fn ($row) => mb_strtolower(trim((string) ($row['faskes'] ?? ''))) === $needle));
+        }
+
+        if (! empty($data['pasien'])) {
+            $rows = array_values(array_filter($rows, fn ($row) => (string) ($row['pasien'] ?? '') === (string) $data['pasien']));
+        }
+
+        usort($rows, fn ($a, $b) => strcasecmp($a['name'], $b['name'])
+            ?: ((int) $a['pasien'] <=> (int) $b['pasien']));
+
+        return $rows;
+    }
+
     private function fakeSemarPatients(): void
     {
-        Http::fake(function (ClientRequest $request) {
-            if (str_ends_with($request->url(), '/kunjungan')) {
+        $rows = $this->semarRows();
+
+        Http::fake(function (ClientRequest $request) use ($rows) {
+            $data = $request->data();
+
+            if (str_ends_with($request->url(), '/kunjungan/pasien')) {
+                $filtered = $this->filterSemarRows($rows, $data);
+                $perPage = max(1, (int) ($data['per_page'] ?? 20));
+                $page = max(1, (int) ($data['page'] ?? 1));
+                $total = count($filtered);
+                $totalPages = $total > 0 ? (int) ceil($total / $perPage) : 0;
+                $slice = array_slice($filtered, ($page - 1) * $perPage, $perPage);
+
                 return Http::response([
                     'status' => true,
                     'info' => 'ok',
-                    'data' => [
-                        [
-                            'pasien' => '58497',
-                            'tb_03' => '3374-2026-0001',
-                            'no_cm' => 'CM-0001',
-                            'name' => 'Budi Santoso',
-                            'nik' => "'3501010101010002",
-                            'gender' => 'L',
-                            'puskesmas' => 'Puskesmas Bulu Lor',
-                            'faskes' => 'RSUD K.R.M.T Wongsonegoro',
-                            'regency' => 'Tugu',
-                            'village' => 'Banyumanik',
-                            'address' => 'Jl. Contoh No. 1',
-                            'tgl_kunjungan' => '2026-01-02',
-                        ],
-                        [
-                            'pasien' => '58498',
-                            'tb_03' => '3374-2026-0002',
-                            'no_cm' => 'CM-0002',
-                            'name' => 'Siti Aminah',
-                            'nik' => "'3501010101010003",
-                            'gender' => 'P',
-                            'puskesmas' => 'Puskesmas Lain',
-                            'regency' => 'Tugu',
-                            'village' => 'Banyumanik',
-                            'address' => 'Jl. Contoh No. 2',
-                            'tgl_kunjungan' => '2026-01-03',
-                        ],
-                        [
-                            'pasien' => '58499',
-                            'no_cm' => 'CM-0003',
-                            'name' => 'Pasien Masked',
-                            'nik' => "'3******123123",
-                            'gender' => 'P',
-                            'puskesmas' => 'Puskesmas Bulu Lor',
-                        ],
+                    'data' => $slice,
+                    'meta' => [
+                        'tahun' => (int) ($data['tahun'] ?? 0),
+                        'total' => $total,
+                        'page' => $page,
+                        'per_page' => $perPage,
+                        'total_pages' => $totalPages,
+                        'jumlah' => count($slice),
+                        'has_next' => $page < $totalPages,
                     ],
-                    'meta' => ['total_pages' => 1, 'has_next' => false],
+                ]);
+            }
+
+            if (str_ends_with($request->url(), '/kunjungan/pasien_match')) {
+                $filtered = $this->filterSemarRows($rows, $data);
+                $niks = array_map('strval', $data['niks'] ?? []);
+                $matches = array_values(array_filter($filtered, function ($row) use ($niks) {
+                    $nik = preg_replace('/[^0-9*]/', '', (string) ($row['nik'] ?? '')) ?? '';
+
+                    return in_array($nik, $niks, true);
+                }));
+
+                return Http::response([
+                    'status' => true,
+                    'info' => 'ok',
+                    'data' => $matches,
+                    'meta' => [
+                        'tahun' => (int) ($data['tahun'] ?? 0),
+                        'total' => count($matches),
+                        'jumlah' => count($matches),
+                    ],
                 ]);
             }
 

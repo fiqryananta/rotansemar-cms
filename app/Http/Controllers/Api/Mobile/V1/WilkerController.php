@@ -27,7 +27,7 @@ class WilkerController extends Controller
     {
         $access = MobileAccessScope::accessMatrix($request->user());
 
-        if (!$access['can_access_wilker']) {
+        if (! $access['can_access_wilker']) {
             return response()->json(ApiResponse::error('Anda tidak memiliki akses domain WILKER.', [], 403), 403);
         }
 
@@ -93,7 +93,7 @@ class WilkerController extends Controller
     {
         $validated = $request->validate([
             'scope' => ['nullable', Rule::in(['faskes', 'wilker'])],
-            'tahun' => 'nullable|integer|between:2020,' . (now()->year + 1),
+            'tahun' => 'nullable|integer|between:2020,'.(now()->year + 1),
             'search' => 'nullable|string|max:100',
             'page' => 'nullable|integer|min:1',
             'per_page' => 'nullable|integer|in:10,20,25,50',
@@ -101,10 +101,10 @@ class WilkerController extends Controller
 
         $scope = $validated['scope'] ?? 'wilker';
 
-        if (!$this->scopeAllowed($request, $scope)) {
+        if (! $this->scopeAllowed($request, $scope)) {
             $domain = $scope === 'faskes' ? 'FASKES' : 'WILKER';
 
-            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain ' . $domain . '.', [], 403), 403);
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain '.$domain.'.', [], 403), 403);
         }
 
         $tahun = (int) ($validated['tahun'] ?? now()->year);
@@ -112,43 +112,63 @@ class WilkerController extends Controller
         $perPage = in_array((int) ($validated['per_page'] ?? 20), [10, 20, 25, 50], true)
             ? (int) ($validated['per_page'] ?? 20)
             : 20;
+        $requestedPage = max(1, (int) ($validated['page'] ?? 1));
 
-        try {
-            $patients = $semarBetul->patients($tahun);
-        } catch (RuntimeException $e) {
-            return response()->json(
-                ApiResponse::error('Gagal mengambil data Semar Betul: ' . $e->getMessage(), [], 502),
-                502,
-            );
+        if ($scope === 'wilker') {
+            $roles = collect(MobileAccessScope::roles($request->user()));
+            $hasRegionalRole = $roles->contains('puskesmas')
+                || $roles->contains('kecamatan')
+                || $roles->contains('kelurahan');
+
+            // Role wilayah dibatasi sesuai wilayahnya; role lain (mis.
+            // epidemiolog) tetap melihat seluruh daftar seperti sebelumnya.
+            $scopeFilters = (! $roles->contains('admin') && $hasRegionalRole)
+                ? $this->semarVisitScopeFilters($request->user(), $scope)
+                : [];
+        } else {
+            $scopeFilters = $this->semarVisitScopeFilters($request->user(), $scope);
         }
 
-        if ($scope === 'faskes') {
-            $scopeFilters = $this->semarVisitScopeFilters($request->user(), 'faskes');
+        $items = collect();
+        $total = 0;
+        $page = 1;
 
-            if ($scopeFilters === null) {
-                $patients = collect();
-            } elseif ($scopeFilters !== []) {
-                $needle = mb_strtolower(trim($scopeFilters['faskes']));
-
-                $patients = $patients->filter(function (array $pasien) use ($needle) {
-                    return mb_strtolower(trim((string) ($pasien['faskes'] ?? ''))) === $needle;
-                })->values();
+        if ($scopeFilters !== null) {
+            $filters = $scopeFilters;
+            if ($search !== '') {
+                $filters['search'] = $search;
             }
+
+            try {
+                $result = $semarBetul->paginate($tahun, $filters, $requestedPage, $perPage);
+            } catch (RuntimeException $e) {
+                return response()->json(
+                    ApiResponse::error('Gagal mengambil data Semar Betul: '.$e->getMessage(), [], 502),
+                    502,
+                );
+            }
+
+            $total = $result['total'];
+            $lastPage = max(1, (int) ceil($total / $perPage));
+            $page = min($requestedPage, $lastPage);
+
+            if ($page !== $requestedPage && $total > 0) {
+                try {
+                    $result = $semarBetul->paginate($tahun, $filters, $page, $perPage);
+                } catch (RuntimeException $e) {
+                    return response()->json(
+                        ApiResponse::error('Gagal mengambil data Semar Betul: '.$e->getMessage(), [], 502),
+                        502,
+                    );
+                }
+            }
+
+            $items = $result['data'];
         }
 
-        if ($search !== '') {
-            $needle = mb_strtolower($search);
-            $patients = $patients->filter(function (array $pasien) use ($needle) {
-                return str_contains(mb_strtolower((string) $pasien['name']), $needle)
-                    || str_contains((string) $pasien['nik'], $needle);
-            })->values();
-        }
-
-        $patients = $patients->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
-
-        // Pasien lokal dicocokkan lewat NIK lengkap (16 digit).
+        // Pasien lokal dicocokkan lewat NIK lengkap (16 digit) untuk halaman ini saja.
         $localByNik = Pasien::query()
-            ->whereIn('nik', $patients->pluck('nik')->filter(
+            ->whereIn('nik', $items->pluck('nik')->filter(
                 fn ($nik) => preg_match('/^\d{16}$/', (string) $nik) === 1,
             )->unique()->values())
             ->pluck('id', 'nik');
@@ -159,7 +179,7 @@ class WilkerController extends Controller
             ->pluck('pasien_id')
             ->flip();
 
-        $patients = $patients->map(function (array $pasien) use ($localByNik, $ikasPasienIds, $tahun) {
+        $items = $items->map(function (array $pasien) use ($localByNik, $ikasPasienIds, $tahun) {
             $localId = $localByNik->get($pasien['nik']);
 
             return [
@@ -169,11 +189,6 @@ class WilkerController extends Controller
                 'has_ikas' => $localId !== null && $ikasPasienIds->has($localId),
             ];
         });
-
-        $total = $patients->count();
-        $lastPage = max(1, (int) ceil($total / $perPage));
-        $page = min(max(1, (int) $request->input('page', 1)), $lastPage);
-        $items = $patients->slice(($page - 1) * $perPage, $perPage)->values();
 
         $paginator = new LengthAwarePaginator($items, $total, $perPage, $page, [
             'path' => $request->url(),
@@ -185,7 +200,7 @@ class WilkerController extends Controller
 
     public function semarVisitCandidates(Request $request, SemarBetulKunjunganService $semarBetul): JsonResponse
     {
-        if (!$this->canAccessWilker($request)) {
+        if (! $this->canAccessWilker($request)) {
             return response()->json(ApiResponse::error('Anda tidak memiliki akses domain WILKER.', [], 403), 403);
         }
 
@@ -281,7 +296,7 @@ class WilkerController extends Controller
             'jenis' => ['required', Rule::in(SemarBetulKunjunganService::JENIS)],
             'scope' => ['nullable', Rule::in(['faskes', 'wilker'])],
             'search' => ['nullable', 'string', 'max:100'],
-            'tahun' => ['nullable', 'integer', 'between:2015,' . (now()->year + 1)],
+            'tahun' => ['nullable', 'integer', 'between:2015,'.(now()->year + 1)],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'in:10,20,25,50'],
         ]);
@@ -292,10 +307,10 @@ class WilkerController extends Controller
             ? (bool) ($access['can_access_faskes'] ?? false)
             : (bool) ($access['can_access_wilker'] ?? false);
 
-        if (!$allowed) {
+        if (! $allowed) {
             $domain = $scope === 'faskes' ? 'FASKES' : 'WILKER';
 
-            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain ' . $domain . '.', [], 403), 403);
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain '.$domain.'.', [], 403), 403);
         }
 
         $perPage = in_array((int) ($validated['per_page'] ?? 20), [10, 20, 25, 50], true)
@@ -350,7 +365,7 @@ class WilkerController extends Controller
 
     public function semarVisitOptions(Request $request, SemarBetulKunjunganService $semarBetul): JsonResponse
     {
-        if (!$this->canAccessWilker($request)) {
+        if (! $this->canAccessWilker($request)) {
             return response()->json(ApiResponse::error('Anda tidak memiliki akses domain WILKER.', [], 403), 403);
         }
 
@@ -375,11 +390,11 @@ class WilkerController extends Controller
     ): JsonResponse {
         $scope = $this->requestedScope($request);
 
-        if (!$this->scopeAllowed($request, $scope)) {
+        if (! $this->scopeAllowed($request, $scope)) {
             return response()->json(ApiResponse::error('Anda tidak memiliki akses ke data ini.', [], 403), 403);
         }
 
-        if (!in_array($jenis, SemarBetulKunjunganService::JENIS, true)) {
+        if (! in_array($jenis, SemarBetulKunjunganService::JENIS, true)) {
             return response()->json(ApiResponse::error('Jenis kunjungan tidak valid.', [], 422), 422);
         }
 
@@ -389,7 +404,7 @@ class WilkerController extends Controller
             return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
         }
 
-        if ($detail === null || !$this->recordInScope($request->user(), $scope, $detail)) {
+        if ($detail === null || ! $this->recordInScope($request->user(), $scope, $detail)) {
             return response()->json(ApiResponse::error('Data kunjungan tidak ditemukan.', [], 404), 404);
         }
 
@@ -398,7 +413,7 @@ class WilkerController extends Controller
 
     public function storeSemarVisit(Request $request, SemarBetulKunjunganService $semarBetul): JsonResponse
     {
-        if (!$this->canAccessWilker($request)) {
+        if (! $this->canAccessWilker($request)) {
             return response()->json(ApiResponse::error('Anda tidak memiliki akses domain WILKER.', [], 403), 403);
         }
 
@@ -424,11 +439,11 @@ class WilkerController extends Controller
     ): JsonResponse {
         $scope = $this->requestedScope($request);
 
-        if (!$this->scopeAllowed($request, $scope)) {
+        if (! $this->scopeAllowed($request, $scope)) {
             return response()->json(ApiResponse::error('Anda tidak memiliki akses ke data ini.', [], 403), 403);
         }
 
-        if (!in_array($jenis, SemarBetulKunjunganService::JENIS, true)) {
+        if (! in_array($jenis, SemarBetulKunjunganService::JENIS, true)) {
             return response()->json(ApiResponse::error('Jenis kunjungan tidak valid.', [], 422), 422);
         }
 
@@ -438,7 +453,7 @@ class WilkerController extends Controller
             return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
         }
 
-        if ($existing === null || !$this->recordInScope($request->user(), $scope, $existing)) {
+        if ($existing === null || ! $this->recordInScope($request->user(), $scope, $existing)) {
             return response()->json(ApiResponse::error('Data kunjungan tidak ditemukan.', [], 404), 404);
         }
 
@@ -463,11 +478,11 @@ class WilkerController extends Controller
     ): JsonResponse {
         $scope = $this->requestedScope($request);
 
-        if (!$this->scopeAllowed($request, $scope)) {
+        if (! $this->scopeAllowed($request, $scope)) {
             return response()->json(ApiResponse::error('Anda tidak memiliki akses ke data ini.', [], 403), 403);
         }
 
-        if (!in_array($jenis, SemarBetulKunjunganService::JENIS, true)) {
+        if (! in_array($jenis, SemarBetulKunjunganService::JENIS, true)) {
             return response()->json(ApiResponse::error('Jenis kunjungan tidak valid.', [], 422), 422);
         }
 
@@ -477,7 +492,7 @@ class WilkerController extends Controller
             return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
         }
 
-        if ($existing === null || !$this->recordInScope($request->user(), $scope, $existing)) {
+        if ($existing === null || ! $this->recordInScope($request->user(), $scope, $existing)) {
             return response()->json(ApiResponse::error('Data kunjungan tidak ditemukan.', [], 404), 404);
         }
 
@@ -618,7 +633,7 @@ class WilkerController extends Controller
     {
         $access = MobileAccessScope::accessMatrix($request->user());
 
-        if (!$access['can_access_wilker']) {
+        if (! $access['can_access_wilker']) {
             return response()->json(ApiResponse::error('Anda tidak memiliki akses domain WILKER.', [], 403), 403);
         }
 
@@ -633,7 +648,7 @@ class WilkerController extends Controller
             ->whereKey($pasien->id)
             ->first();
 
-        if (!$patient) {
+        if (! $patient) {
             return response()->json(ApiResponse::error('Data pasien tidak ditemukan.', [], 404), 404);
         }
 
