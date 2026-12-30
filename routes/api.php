@@ -29,6 +29,7 @@ Route::prefix('mobile/v1')->group(function (): void {
 
         // Bridging Semar Betul: jadwal pengambilan obat (tab Faskes).
         Route::get('/faskes/semar-jadwal', [SemarJadwalController::class, 'index']);
+        Route::get('/faskes/semar-jadwal/faskes', [SemarJadwalController::class, 'faskes']);
         Route::post('/faskes/semar-jadwal', [SemarJadwalController::class, 'store']);
         Route::get('/faskes/semar-jadwal/{jadwal}', [SemarJadwalController::class, 'show'])
             ->whereNumber('jadwal');

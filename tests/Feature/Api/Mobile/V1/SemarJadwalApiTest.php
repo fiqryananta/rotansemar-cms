@@ -268,6 +268,82 @@ class SemarJadwalApiTest extends TestCase
             ->assertJsonPath('success', true);
     }
 
+    public function test_realisasi_pindah_forwards_faskes_tujuan_and_rencana(): void
+    {
+        [$user] = $this->makeFaskesUser();
+
+        Http::fake(function (ClientRequest $request) {
+            if (str_ends_with($request->url(), '/kunjungan_bridge/jadwal_realisasi')) {
+                $data = $request->data();
+                $this->assertSame('pindah', $data['status'] ?? null);
+                $this->assertSame('3374010', $data['faskes_tujuan'] ?? null);
+                $this->assertSame('2026-04-01', $data['rencana'] ?? null);
+                $this->assertSame('2026-03-20', $data['realisasi'] ?? null);
+
+                return Http::response([
+                    'status' => true,
+                    'info' => 'ok',
+                    'data' => ['id' => 3, 'status' => 'pindah', 'faskes_tujuan' => '3374010'],
+                ]);
+            }
+
+            return Http::response([
+                'status' => true,
+                'info' => 'ok',
+                'data' => ['id' => 3, 'faskes' => 'Faskes Tes', 'pengambilan_ke' => 2],
+            ]);
+        });
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/mobile/v1/faskes/semar-jadwal/3/realisasi', [
+                'status' => 'pindah',
+                'faskes_tujuan' => '3374010',
+                'realisasi' => '2026-03-20',
+                'rencana' => '2026-04-01',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+    }
+
+    public function test_realisasi_pindah_requires_faskes_tujuan(): void
+    {
+        [$user] = $this->makeFaskesUser();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/mobile/v1/faskes/semar-jadwal/3/realisasi', [
+                'status' => 'pindah',
+            ])
+            ->assertStatus(422);
+    }
+
+    public function test_faskes_options_are_bridged_from_semar(): void
+    {
+        [$user] = $this->makeFaskesUser();
+
+        Http::fake(function (ClientRequest $request) {
+            if (str_ends_with($request->url(), '/kunjungan_bridge/faskes_daftar')) {
+                return Http::response([
+                    'status' => true,
+                    'info' => 'ok',
+                    'data' => [
+                        ['kode' => '3374010', 'name' => 'Puskesmas Semarang Tengah', 'jenis' => '2'],
+                        ['kode' => 'xxx', 'name' => 'Luar Kota', 'jenis' => '1'],
+                    ],
+                ]);
+            }
+
+            return Http::response(['status' => false, 'info' => 'tidak dipakai'], 500);
+        });
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/mobile/v1/faskes/semar-jadwal/faskes')
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.kode', '3374010')
+            ->assertJsonPath('data.1.is_outside_city', true);
+    }
+
     private function makeFaskesUser(): array
     {
         $faskes = Faskes::query()->create(['name' => 'Faskes Tes']);

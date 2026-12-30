@@ -43,6 +43,16 @@ class SemarBetulJadwalService
     }
 
     /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function faskes(): array
+    {
+        $payload = $this->request('/kunjungan_bridge/faskes_daftar', []);
+
+        return is_array($payload['data'] ?? null) ? $payload['data'] : [];
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */

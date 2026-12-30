@@ -274,6 +274,8 @@ class SemarVisitApiTest extends TestCase
                 $this->assertSame('kasus', $data['jenis'] ?? null);
                 $this->assertSame('Budi', $data['search'] ?? null);
                 $this->assertSame('Puskesmas Tes', $data['puskesmas'] ?? null);
+                $this->assertSame('2026-01-01', $data['dari'] ?? null);
+                $this->assertSame('2026-01-31', $data['sampai'] ?? null);
 
                 return Http::response([
                     'status' => true,
@@ -302,7 +304,7 @@ class SemarVisitApiTest extends TestCase
         });
 
         $this->actingAs($user, 'sanctum')
-            ->getJson('/api/mobile/v1/wilker/semar-visit-candidates?jenis=kasus&search=Budi')
+            ->getJson('/api/mobile/v1/wilker/semar-visit-candidates?jenis=kasus&search=Budi&dari=2026-01-01&sampai=2026-01-31')
             ->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonCount(1, 'data')

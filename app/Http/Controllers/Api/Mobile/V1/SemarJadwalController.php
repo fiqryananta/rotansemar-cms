@@ -169,6 +169,7 @@ class SemarJadwalController extends Controller
             'catatan' => ['nullable', 'string', 'max:2000'],
             'realisasi' => ['nullable', 'date_format:Y-m-d'],
             'rencana' => ['nullable', 'required_if:status,terrealisasi', 'date_format:Y-m-d'],
+            'faskes_tujuan' => ['nullable', 'required_if:status,pindah', 'string', 'max:100'],
         ]);
 
         try {
@@ -192,6 +193,37 @@ class SemarJadwalController extends Controller
         return response()->json(ApiResponse::success(
             'Jadwal pengambilan obat berhasil diperbarui.',
             $updated,
+        ));
+    }
+
+    /**
+     * Master faskes Semar Betul untuk pilihan faskes tujuan saat pindah.
+     */
+    public function faskes(Request $request, SemarBetulJadwalService $semarBetul): JsonResponse
+    {
+        if (! $this->canAccessFaskes($request)) {
+            return response()->json(ApiResponse::error('Anda tidak memiliki akses domain FASKES.', [], 403), 403);
+        }
+
+        try {
+            $faskes = $semarBetul->faskes();
+        } catch (RuntimeException $e) {
+            return response()->json(ApiResponse::error($e->getMessage(), [], 502), 502);
+        }
+
+        $items = array_map(function (array $row) {
+            $name = trim((string) ($row['name'] ?? ''));
+
+            return [
+                'kode' => (string) ($row['kode'] ?? ''),
+                'name' => $name === 'Luar Kota' ? 'Luar Kota' : $name,
+                'is_outside_city' => ($row['kode'] ?? '') === 'xxx',
+            ];
+        }, $faskes);
+
+        return response()->json(ApiResponse::success(
+            'Daftar faskes pengambilan obat.',
+            $items,
         ));
     }
 

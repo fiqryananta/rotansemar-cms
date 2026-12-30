@@ -207,6 +207,8 @@ class WilkerController extends Controller
         $validated = $request->validate([
             'jenis' => ['required', Rule::in(['kasus', 'mangkir', 'putus_obat'])],
             'search' => ['nullable', 'string', 'max:100'],
+            'dari' => ['nullable', 'date_format:Y-m-d'],
+            'sampai' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:dari'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'in:10,20,25,50'],
         ]);
@@ -235,6 +237,8 @@ class WilkerController extends Controller
             $result = $semarBetul->pasienKandidat(array_merge($scopeFilters, [
                 'jenis' => $validated['jenis'],
                 'search' => $validated['search'] ?? '',
+                'dari' => $validated['dari'] ?? null,
+                'sampai' => $validated['sampai'] ?? null,
                 'page' => $validated['page'] ?? 1,
                 'per_page' => $perPage,
             ]));
@@ -250,7 +254,7 @@ class WilkerController extends Controller
 
             return [
                 'semar_pasien_code' => (string) ($row['pasien'] ?? ''),
-                'name' => (string) ($row['name'] ?? '-'),
+                'name' => trim((string) ($row['name'] ?? '-')) ?: '-',
                 'nik' => $nik,
                 'nik_complete' => preg_match('/^\d{16}$/', $nik) === 1,
                 'has_ikas' => false,

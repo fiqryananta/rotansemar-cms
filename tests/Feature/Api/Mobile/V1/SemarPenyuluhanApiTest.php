@@ -180,6 +180,53 @@ class SemarPenyuluhanApiTest extends TestCase
         $this->assertContains('/tb/api/penyuluhan/hapus', $seen);
     }
 
+    public function test_pasien_is_forwarded_on_create_and_update(): void
+    {
+        [$user] = $this->makeWilkerUser();
+
+        $seen = [];
+
+        Http::fake(function (ClientRequest $request) use (&$seen) {
+            $seen[] = $request->data();
+
+            return Http::response([
+                'status' => true,
+                'info' => 'ok',
+                'data' => ['id_penyuluhan' => 12],
+            ]);
+        });
+
+        $payload = [
+            'tanggal' => '2026-01-10',
+            'jam' => '09:00',
+            'pelaksana' => 'Petugas',
+            'jabatan' => 'J1',
+            'materi' => 'M1',
+            'media' => 'Media Cetak',
+            'alamat' => 'Balai',
+            'kelurahan' => 'K1',
+            'sasaran' => 'S1',
+            'jumlah' => 10,
+            'lingkup' => 'L1',
+            'deskripsi' => 'Deskripsi',
+            'cp' => '08123456789',
+            'pasien' => '58497',
+        ];
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/mobile/v1/semar/penyuluhan', $payload)
+            ->assertStatus(201)
+            ->assertJsonPath('success', true);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/mobile/v1/semar/penyuluhan/12', $payload)
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertSame('58497', $seen[0]['pasien'] ?? null);
+        $this->assertSame('58497', $seen[1]['pasien'] ?? null);
+    }
+
     public function test_requires_wilker_access(): void
     {
         $user = User::factory()->create();
